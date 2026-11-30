@@ -3,6 +3,7 @@ import type { Board } from "@/types";
 import { getBoards } from "@/lib/boards";
 import { getModuleStates, setModuleEnabled } from "@/lib/modules";
 import { initNotifications } from "@/lib/notifications";
+import { runReminderCheck } from "@/lib/rules/runner";
 import { AVAILABLE_MODULES, getModuleById } from "@/sdk/registry";
 import { createLegeRokSDK } from "@/sdk/createSdk";
 import { Sidebar, type ActiveRoute } from "@/components/layout/Sidebar";
@@ -47,9 +48,14 @@ function App() {
   }
 
   useEffect(() => {
-    void initNotifications();
+    // Load notification history first so reminder alerts aren't overwritten.
+    void initNotifications().then(() => runReminderCheck());
     void refreshBoards();
     void refreshModules();
+
+    // Reminders are time-based: re-check periodically while the app is open.
+    const timer = setInterval(() => void runReminderCheck(), 60_000);
+    return () => clearInterval(timer);
   }, []);
 
   const activeModules = useMemo(

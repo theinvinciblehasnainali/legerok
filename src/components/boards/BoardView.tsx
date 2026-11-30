@@ -12,7 +12,14 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { FieldManagerModal } from "@/components/fields/FieldManagerModal";
 import { RecordFormModal } from "@/components/records/RecordFormModal";
 import { RecordsTable, type SortState } from "@/components/records/RecordsTable";
+import { RulesModal } from "@/components/rules/RulesModal";
+import { getBoardRules } from "@/lib/rules/db";
+import { computeActiveReminders, isReminder } from "@/lib/rules/reminders";
+import { runReminderCheck } from "@/lib/rules/runner";
+import type { AnyRule } from "@/lib/rules/types";
 import {
+  AlertCircle,
+  BellRing,
   Check,
   Columns3,
   Download,
@@ -31,6 +38,10 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
   const [board, setBoard] = useState<Board | null>(null);
   const [fields, setFields] = useState<Field[]>([]);
   const [records, setRecords] = useState<RecordItem[]>([]);
+  const [rules, setRules] = useState<AnyRule[]>([]);
+  const [rulesModalOpen, setRulesModalOpen] = useState(false);
+  const [needsAttentionOnly, setNeedsAttentionOnly] = useState(false);
+  const [now, setNow] = useState(() => new Date());
   const [loading, setLoading] = useState(true);
 
   const [isRenaming, setIsRenaming] = useState(false);
@@ -51,17 +62,22 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
   async function loadAll(showLoading = false) {
     if (showLoading) setLoading(true);
     try {
-      const [b, f, r] = await Promise.all([
+      const [b, f, r, ru] = await Promise.all([
         getBoard(boardId),
         getFields(boardId),
         getRecords(boardId),
+        getBoardRules(boardId, "reminder"),
       ]);
       setBoard(b);
       setFields(f);
       setRecords(r);
+      setRules(ru);
+      setNow(new Date());
     } finally {
       setLoading(false);
     }
+    // Keep bell notifications in sync with the latest data.
+    void runReminderCheck();
   }
 
   useEffect(() => {
@@ -70,8 +86,23 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     setFilterValue("");
     setSort(null);
     setIsRenaming(false);
+    setNeedsAttentionOnly(false);
     void loadAll(true);
   }, [boardId]);
+
+  // Time-based reminders: re-evaluate every minute.
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const reminderRules = useMemo(() => rules.filter(isReminder), [rules]);
+  const hasEnabledReminders = reminderRules.some((r) => r.enabled);
+
+  const activeReminders = useMemo(
+    () => computeActiveReminders(reminderRules, fields, records, now),
+    [reminderRules, fields, records, now]
+  );
 
   const filteredAndSortedRecords = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -79,6 +110,8 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
 
     const filtered = records.filter((rec) => {
       const data = parseRecordData(rec.data);
+
+      if (needsAttentionOnly && !activeReminders.has(rec.id)) return false;
 
       if (q) {
         const matchesSearch = fields.some((f) => {
@@ -110,7 +143,16 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
       const cmp = sa.localeCompare(sb, undefined, { numeric: true });
       return sort.direction === "asc" ? cmp : -cmp;
     });
-  }, [records, fields, search, filterFieldKey, filterValue, sort]);
+  }, [
+    records,
+    fields,
+    search,
+    filterFieldKey,
+    filterValue,
+    sort,
+    needsAttentionOnly,
+    activeReminders,
+  ]);
 
   function handleToggleSort(fieldKey: string) {
     setSort((prev) => {
@@ -219,6 +261,20 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
             Manage Fields
           </Button>
 
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setRulesModalOpen(true)}
+          >
+            <BellRing className="size-4" />
+            Reminders
+            {reminderRules.length > 0 && (
+              <span className="text-xs px-1.5 rounded-full bg-primary/15 text-primary">
+                {reminderRules.length}
+              </span>
+            )}
+          </Button>
+
           {fields.length > 0 && records.length > 0 && (
             <>
               <Button
@@ -305,6 +361,27 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
               />
             )}
           </div>
+
+          {hasEnabledReminders && (
+            <button
+              type="button"
+              onClick={() => setNeedsAttentionOnly((v) => !v)}
+              aria-pressed={needsAttentionOnly}
+              className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-4xl border text-sm transition-colors ${
+                needsAttentionOnly
+                  ? "bg-primary/15 border-primary/40 text-primary font-medium"
+                  : activeReminders.size > 0
+                    ? "bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100 dark:bg-amber-500/10 dark:border-amber-500/30 dark:text-amber-300"
+                    : "bg-background border-border text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <AlertCircle className="size-4" />
+              Needs attention
+              <span className="text-xs px-1.5 rounded-full bg-background/70">
+                {activeReminders.size}
+              </span>
+            </button>
+          )}
         </div>
       )}
 
@@ -357,8 +434,20 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
             setRecordModalOpen(true);
           }}
           onDelete={(rec) => setConfirmDeleteRecord(rec)}
+          reminders={activeReminders}
         />
       )}
+
+      <RulesModal
+        open={rulesModalOpen}
+        boardId={board.id}
+        fields={fields}
+        rules={rules}
+        onClose={() => setRulesModalOpen(false)}
+        onChanged={async () => {
+          await loadAll();
+        }}
+      />
 
       <FieldManagerModal
         open={fieldModalOpen}

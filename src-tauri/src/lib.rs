@@ -189,6 +189,42 @@ pub fn run() {
             "#,
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 7,
+            description: "add_board_rules",
+            sql: r#"
+                -- Generic, extensible rules table. `kind` selects the rule type
+                -- (currently only 'reminder'); `config` holds kind-specific JSON.
+                CREATE TABLE IF NOT EXISTS board_rules (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    board_id TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    position INTEGER NOT NULL DEFAULT 0,
+                    config TEXT NOT NULL DEFAULT '{}',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY (board_id) REFERENCES boards(id) ON DELETE CASCADE
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_board_rules_board
+                ON board_rules(board_id, kind, position);
+
+                -- Remembers which (rule, record) pairs already produced a
+                -- notification, so each trigger notifies only once until it
+                -- stops being active.
+                CREATE TABLE IF NOT EXISTS rule_alert_state (
+                    rule_id TEXT NOT NULL,
+                    record_id TEXT NOT NULL,
+                    notified_at TEXT NOT NULL,
+                    PRIMARY KEY (rule_id, record_id),
+                    FOREIGN KEY (rule_id) REFERENCES board_rules(id) ON DELETE CASCADE,
+                    FOREIGN KEY (record_id) REFERENCES records(id) ON DELETE CASCADE
+                );
+            "#,
+            kind: MigrationKind::Up,
+        },
     ];
 
     tauri::Builder::default()

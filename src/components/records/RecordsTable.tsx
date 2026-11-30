@@ -1,6 +1,9 @@
-import type { Field, FieldValue, RecordData, RecordItem } from "@/types";
+import type { Field, RecordData, RecordItem } from "@/types";
 import { parseRecordData } from "@/lib/records";
+import { REMINDER_COLORS, reminderBadgeText } from "@/lib/rules/reminders";
+import type { ReminderRule } from "@/lib/rules/types";
 import { Button } from "@/components/ui/button";
+import { Tooltip } from "@/components/ui/tooltip";
 import { ArrowDown, ArrowUp, ArrowUpDown, Pencil, Trash2 } from "lucide-react";
 
 export interface SortState {
@@ -15,21 +18,24 @@ interface RecordsTableProps {
   onToggleSort: (fieldKey: string) => void;
   onEdit: (record: RecordItem) => void;
   onDelete: (record: RecordItem) => void;
+  /** record id -> reminders currently active for that record. */
+  reminders: Map<string, ReminderRule[]>;
 }
 
-function isDateOverdue(value: FieldValue, type: Field["type"]): boolean {
-  if (type !== "date" && type !== "datetime") return false;
-  if (typeof value !== "string" || !value.trim()) return false;
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return false;
-
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  if (type === "date") {
-    const d = new Date(value + "T00:00:00");
-    return d < today;
-  }
-  return parsed < new Date();
+function ReminderBadges({ rules }: { rules: ReminderRule[] }) {
+  return (
+    <div className="flex flex-wrap gap-1 mt-1">
+      {rules.map((rule) => (
+        <Tooltip key={rule.id} content={rule.name} side="top" className="inline-flex">
+          <span
+            className={`text-[10px] font-medium uppercase tracking-wider px-1.5 py-0.5 rounded ${REMINDER_COLORS[rule.config.color].badge}`}
+          >
+            {reminderBadgeText(rule)}
+          </span>
+        </Tooltip>
+      ))}
+    </div>
+  );
 }
 
 function renderCell(field: Field, data: RecordData) {
@@ -75,26 +81,6 @@ function renderCell(field: Field, data: RecordData) {
     );
   }
 
-  if (field.type === "date" || field.type === "datetime") {
-    const overdue = isDateOverdue(val, field.type);
-    return (
-      <span
-        className={
-          overdue
-            ? "inline-flex items-center gap-1.5 text-destructive font-medium"
-            : ""
-        }
-      >
-        {String(val)}
-        {overdue && (
-          <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-destructive/15 text-destructive">
-            Overdue
-          </span>
-        )}
-      </span>
-    );
-  }
-
   if (field.type === "email") {
     return (
       <a
@@ -133,6 +119,7 @@ export function RecordsTable({
   onToggleSort,
   onEdit,
   onDelete,
+  reminders,
 }: RecordsTableProps) {
   return (
     <div className="border rounded-2xl overflow-hidden bg-card">
@@ -169,13 +156,33 @@ export function RecordsTable({
           <tbody className="divide-y">
             {records.map((record) => {
               const data = parseRecordData(record.data);
+              const active = reminders.get(record.id) ?? [];
+              const rowTint =
+                active.length > 0
+                  ? REMINDER_COLORS[active[0].config.color].row
+                  : "";
+              const firstKey = fields[0]?.key;
               return (
-                <tr key={record.id} className="hover:bg-muted/30 transition-colors">
-                  {fields.map((field) => (
-                    <td key={field.id} className="px-4 py-3 align-top">
-                      {renderCell(field, data)}
-                    </td>
-                  ))}
+                <tr
+                  key={record.id}
+                  className={`hover:bg-muted/30 transition-colors ${rowTint}`}
+                >
+                  {fields.map((field) => {
+                    const badges = active.filter(
+                      (r) =>
+                        (r.config.targetField ?? firstKey) === field.key ||
+                        // Target field was deleted: fall back to first column.
+                        (field.key === firstKey &&
+                          r.config.targetField !== null &&
+                          !fields.some((f) => f.key === r.config.targetField))
+                    );
+                    return (
+                      <td key={field.id} className="px-4 py-3 align-top">
+                        {renderCell(field, data)}
+                        {badges.length > 0 && <ReminderBadges rules={badges} />}
+                      </td>
+                    );
+                  })}
                   <td className="px-4 py-3 text-right whitespace-nowrap">
                     <div className="inline-flex items-center gap-1">
                       <Button
