@@ -1,0 +1,33 @@
+import type { Field, RecordItem } from "@/types";
+import type { AnyRule, RuleKind } from "@/lib/rules/types";
+import { FormatPanel } from "./FormatPanel";
+import { ReminderPanel } from "./ReminderPanel";
+
+/** Props every rule-kind panel receives from the Rules modal. */
+export interface RulePanelProps {
+  boardId: string;
+  fields: Field[];
+  records: RecordItem[];
+  /** Only the rules of this panel's kind. */
+  rules: AnyRule[];
+  onClose: () => void;
+  onChanged: () => Promise<void>;
+}
+
+export interface RuleKindDef {
+  kind: RuleKind;
+  /** Tab label. */
+  label: string;
+  Panel: (props: RulePanelProps) => React.JSX.Element;
+}
+
+/**
+ * Registry of rule kinds shown in the Rules modal. To add a new kind:
+ * 1. add it to `RuleKind` and `AnyRule` in lib/rules/types.ts,
+ * 2. teach lib/rules/db.ts to parse its config,
+ * 3. build a panel component and register it here.
+ */
+export const RULE_KINDS: RuleKindDef[] = [
+  { kind: "reminder", label: "Reminders", Panel: ReminderPanel },
+  { kind: "format", label: "Formatting", Panel: FormatPanel },
+];

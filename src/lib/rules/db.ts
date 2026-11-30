@@ -3,6 +3,8 @@ import { getDb } from "@/lib/db";
 import type {
   AnyRule,
   ConditionGroup,
+  FormatConfig,
+  FormatRule,
   ReminderConfig,
   ReminderRule,
   RuleKind,
@@ -56,8 +58,47 @@ function parseReminderConfig(json: string): ReminderConfig {
   };
 }
 
+export function defaultFormatConfig(): FormatConfig {
+  return {
+    color: "green",
+    scope: "row",
+    targetField: null,
+    when: { ...EMPTY_GROUP },
+  };
+}
+
+function parseFormatConfig(json: string): FormatConfig {
+  let raw: Partial<FormatConfig> = {};
+  try {
+    raw = JSON.parse(json) as Partial<FormatConfig>;
+  } catch {
+    // fall through to defaults
+  }
+  const base = defaultFormatConfig();
+  return {
+    color: raw.color ?? base.color,
+    scope: raw.scope === "cell" ? "cell" : "row",
+    targetField: raw.targetField ?? null,
+    when: normalizeGroup(raw.when),
+  };
+}
+
 function rowToRule(row: RuleRow): AnyRule | null {
   // Add new kinds here as the rules framework grows.
+  if (row.kind === "format") {
+    const rule: FormatRule = {
+      id: row.id,
+      boardId: row.board_id,
+      kind: "format",
+      name: row.name,
+      enabled: row.enabled === 1,
+      position: row.position,
+      config: parseFormatConfig(row.config),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+    return rule;
+  }
   if (row.kind === "reminder") {
     const rule: ReminderRule = {
       id: row.id,
@@ -105,20 +146,22 @@ export async function getAllRules(kind: RuleKind): Promise<AnyRule[]> {
   return rowsToRules(rows);
 }
 
-export async function createReminder(
+async function insertRule(
+  kind: RuleKind,
   boardId: string,
-  input: { name: string; enabled?: boolean; config: ReminderConfig }
+  input: { name: string; enabled?: boolean; config: unknown }
 ): Promise<void> {
   const db = await getDb();
-  const existing = await getBoardRules(boardId, "reminder");
+  const existing = await getBoardRules(boardId, kind);
   const maxPos = existing.reduce((m, r) => Math.max(m, r.position), -1);
   const now = new Date().toISOString();
   await db.execute(
     `INSERT INTO board_rules (id, board_id, kind, name, enabled, position, config, created_at, updated_at)
-     VALUES ($1, $2, 'reminder', $3, $4, $5, $6, $7, $8)`,
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
     [
       uuidv4(),
       boardId,
+      kind,
       input.name.trim(),
       input.enabled === false ? 0 : 1,
       maxPos + 1,
@@ -129,9 +172,9 @@ export async function createReminder(
   );
 }
 
-export async function updateReminder(
+async function updateRuleRow(
   id: string,
-  input: { name: string; enabled: boolean; config: ReminderConfig }
+  input: { name: string; enabled: boolean; config: unknown }
 ): Promise<void> {
   const db = await getDb();
   await db.execute(
@@ -144,8 +187,49 @@ export async function updateReminder(
       id,
     ]
   );
+}
+
+export async function createReminder(
+  boardId: string,
+  input: { name: string; enabled?: boolean; config: ReminderConfig }
+): Promise<void> {
+  await insertRule("reminder", boardId, input);
+}
+
+export async function updateReminder(
+  id: string,
+  input: { name: string; enabled: boolean; config: ReminderConfig }
+): Promise<void> {
+  await updateRuleRow(id, input);
   // Conditions may have changed: let the rule notify afresh.
+  const db = await getDb();
   await db.execute("DELETE FROM rule_alert_state WHERE rule_id = $1", [id]);
+}
+
+export async function createFormatRule(
+  boardId: string,
+  input: { name: string; enabled?: boolean; config: FormatConfig }
+): Promise<void> {
+  await insertRule("format", boardId, input);
+}
+
+export async function updateFormatRule(
+  id: string,
+  input: { name: string; enabled: boolean; config: FormatConfig }
+): Promise<void> {
+  await updateRuleRow(id, input);
+}
+
+/** Persist a new order for rules (first id = highest priority). */
+export async function reorderRules(orderedIds: string[]): Promise<void> {
+  const db = await getDb();
+  const now = new Date().toISOString();
+  for (let i = 0; i < orderedIds.length; i++) {
+    await db.execute(
+      "UPDATE board_rules SET position = $1, updated_at = $2 WHERE id = $3",
+      [i, now, orderedIds[i]]
+    );
+  }
 }
 
 export async function setRuleEnabled(id: string, enabled: boolean): Promise<void> {

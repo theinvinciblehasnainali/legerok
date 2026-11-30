@@ -15,6 +15,7 @@ import { RecordsTable, type SortState } from "@/components/records/RecordsTable"
 import { RulesModal } from "@/components/rules/RulesModal";
 import { getBoardRules } from "@/lib/rules/db";
 import { computeActiveReminders, isReminder } from "@/lib/rules/reminders";
+import { computeFormatting, isFormat } from "@/lib/rules/formatting";
 import { runReminderCheck } from "@/lib/rules/runner";
 import type { AnyRule } from "@/lib/rules/types";
 import {
@@ -66,7 +67,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
         getBoard(boardId),
         getFields(boardId),
         getRecords(boardId),
-        getBoardRules(boardId, "reminder"),
+        getBoardRules(boardId),
       ]);
       setBoard(b);
       setFields(f);
@@ -102,6 +103,12 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
   const activeReminders = useMemo(
     () => computeActiveReminders(reminderRules, fields, records, now),
     [reminderRules, fields, records, now]
+  );
+
+  const formatting = useMemo(
+    () =>
+      computeFormatting(rules.filter(isFormat), fields, records, now),
+    [rules, fields, records, now]
   );
 
   const filteredAndSortedRecords = useMemo(() => {
@@ -267,10 +274,10 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
             onClick={() => setRulesModalOpen(true)}
           >
             <BellRing className="size-4" />
-            Reminders
-            {reminderRules.length > 0 && (
+            Reminders &amp; Rules
+            {rules.length > 0 && (
               <span className="text-xs px-1.5 rounded-full bg-primary/15 text-primary">
-                {reminderRules.length}
+                {rules.length}
               </span>
             )}
           </Button>
@@ -435,6 +442,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
           }}
           onDelete={(rec) => setConfirmDeleteRecord(rec)}
           reminders={activeReminders}
+          formatting={formatting}
         />
       )}
 
@@ -442,6 +450,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
         open={rulesModalOpen}
         boardId={board.id}
         fields={fields}
+        records={records}
         rules={rules}
         onClose={() => setRulesModalOpen(false)}
         onChanged={async () => {

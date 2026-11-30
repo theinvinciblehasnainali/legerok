@@ -8,7 +8,7 @@ import type { FieldType } from "@/types";
  * add a new member to `RuleKind`, a config interface, and an entry in
  * `AnyRule`. Storage (`board_rules`) and the condition engine are shared.
  */
-export type RuleKind = "reminder";
+export type RuleKind = "reminder" | "format";
 
 export interface RuleBase<K extends RuleKind, C> {
   id: string;
@@ -105,4 +105,19 @@ export interface ReminderConfig {
 
 export type ReminderRule = RuleBase<"reminder", ReminderConfig>;
 
-export type AnyRule = ReminderRule;
+/* ------------------------ Conditional formatting --------------------- */
+
+export type RuleColor = ReminderColor;
+
+export interface FormatConfig {
+  color: RuleColor;
+  /** Color the whole row, or just one field's cell. */
+  scope: "row" | "cell";
+  /** Field key for scope "cell". */
+  targetField: string | null;
+  when: ConditionGroup;
+}
+
+export type FormatRule = RuleBase<"format", FormatConfig>;
+
+export type AnyRule = ReminderRule | FormatRule;

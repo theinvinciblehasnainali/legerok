@@ -2,6 +2,7 @@ import type { Field, RecordData, RecordItem } from "@/types";
 import { parseRecordData } from "@/lib/records";
 import { REMINDER_COLORS, reminderBadgeText } from "@/lib/rules/reminders";
 import type { ReminderRule } from "@/lib/rules/types";
+import type { RecordFormat } from "@/lib/rules/formatting";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { ArrowDown, ArrowUp, ArrowUpDown, Pencil, Trash2 } from "lucide-react";
@@ -20,6 +21,8 @@ interface RecordsTableProps {
   onDelete: (record: RecordItem) => void;
   /** record id -> reminders currently active for that record. */
   reminders: Map<string, ReminderRule[]>;
+  /** record id -> conditional formatting for that record. */
+  formatting: Map<string, RecordFormat>;
 }
 
 function ReminderBadges({ rules }: { rules: ReminderRule[] }) {
@@ -120,6 +123,7 @@ export function RecordsTable({
   onEdit,
   onDelete,
   reminders,
+  formatting,
 }: RecordsTableProps) {
   return (
     <div className="border rounded-2xl overflow-hidden bg-card">
@@ -157,10 +161,14 @@ export function RecordsTable({
             {records.map((record) => {
               const data = parseRecordData(record.data);
               const active = reminders.get(record.id) ?? [];
+              const format = formatting.get(record.id);
+              // Reminders take visual priority over plain row formatting.
               const rowTint =
                 active.length > 0
                   ? REMINDER_COLORS[active[0].config.color].row
-                  : "";
+                  : format?.row
+                    ? REMINDER_COLORS[format.row].row
+                    : "";
               const firstKey = fields[0]?.key;
               return (
                 <tr
@@ -176,8 +184,14 @@ export function RecordsTable({
                           r.config.targetField !== null &&
                           !fields.some((f) => f.key === r.config.targetField))
                     );
+                    const cellColor = format?.cells.get(field.key);
                     return (
-                      <td key={field.id} className="px-4 py-3 align-top">
+                      <td
+                        key={field.id}
+                        className={`px-4 py-3 align-top ${
+                          cellColor ? REMINDER_COLORS[cellColor].badge : ""
+                        }`}
+                      >
                         {renderCell(field, data)}
                         {badges.length > 0 && <ReminderBadges rules={badges} />}
                       </td>
