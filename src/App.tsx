@@ -2,9 +2,12 @@ import { useEffect, useMemo, useState } from "react";
 import type { Board } from "@/types";
 import { getBoards } from "@/lib/boards";
 import { getModuleStates, setModuleEnabled } from "@/lib/modules";
+import { initNotifications } from "@/lib/notifications";
 import { AVAILABLE_MODULES, getModuleById } from "@/sdk/registry";
 import { createLegeRokSDK } from "@/sdk/createSdk";
 import { Sidebar, type ActiveRoute } from "@/components/layout/Sidebar";
+import { TopBar } from "@/components/layout/TopBar";
+import { ToastContainer } from "@/components/notifications/ToastContainer";
 import { BoardList } from "@/components/boards/BoardList";
 import { BoardView } from "@/components/boards/BoardView";
 import { CreateBoardModal } from "@/components/boards/CreateBoardModal";
@@ -44,6 +47,7 @@ function App() {
   }
 
   useEffect(() => {
+    void initNotifications();
     void refreshBoards();
     void refreshModules();
   }, []);
@@ -52,6 +56,19 @@ function App() {
     () => AVAILABLE_MODULES.filter((m) => enabledModuleIds.includes(m.id)),
     [enabledModuleIds]
   );
+
+  const sectionLabel = useMemo(() => {
+    if (route.type === "board") {
+      const b = boards.find((x) => x.id === route.boardId);
+      return b ? `Boards / ${b.name}` : "Boards";
+    }
+    if (route.type === "modules") return "Modules";
+    if (route.type === "module") {
+      const mod = getModuleById(route.moduleId);
+      return mod ? `Modules / ${mod.name}` : "Modules";
+    }
+    return "Boards";
+  }, [route, boards]);
 
   async function handleToggleModule(moduleId: string, enabled: boolean) {
     await setModuleEnabled(moduleId, enabled);
@@ -100,7 +117,6 @@ function App() {
         boards={boards}
         loading={loadingBoards}
         onOpenBoard={(boardId) => setRoute({ type: "board", boardId })}
-        onBoardsChanged={refreshBoards}
         onOpenCreate={() => setCreateBoardOpen(true)}
         onOpenImport={() => setImportOpen(true)}
       />
@@ -108,7 +124,7 @@ function App() {
   }
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground">
+    <div className="flex h-screen w-screen overflow-hidden bg-muted/30 text-foreground">
       <Sidebar
         boards={boards}
         activeModules={activeModules}
@@ -116,8 +132,13 @@ function App() {
         onNavigate={setRoute}
         onOpenCreateBoard={() => setCreateBoardOpen(true)}
         onOpenImport={() => setImportOpen(true)}
+        onBoardsChanged={refreshBoards}
       />
-      <main className="flex-1 overflow-y-auto">{renderMain()}</main>
+
+      <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden bg-background">
+        <TopBar sectionLabel={sectionLabel} />
+        <main className="flex-1 overflow-y-auto">{renderMain()}</main>
+      </div>
 
       <CreateBoardModal
         open={createBoardOpen}
@@ -138,6 +159,8 @@ function App() {
           setRoute({ type: "board", boardId });
         }}
       />
+
+      <ToastContainer />
     </div>
   );
 }

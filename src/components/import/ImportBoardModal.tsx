@@ -3,6 +3,7 @@ import type { Field, FieldType, RecordData } from "@/types";
 import { createBoard } from "@/lib/boards";
 import { createField } from "@/lib/fields";
 import { bulkCreateRecords } from "@/lib/records";
+import { notify } from "@/lib/notifications";
 import {
   coerceCellValue,
   parseSpreadsheetFile,
@@ -44,7 +45,6 @@ export function ImportBoardModal({
   const [parsed, setParsed] = useState<ParsedSpreadsheet | null>(null);
   const [boardName, setBoardName] = useState("");
   const [columns, setColumns] = useState<DetectedColumn[]>([]);
-  const [error, setError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
 
   if (!open) return null;
@@ -53,20 +53,21 @@ export function ImportBoardModal({
     setParsed(null);
     setBoardName("");
     setColumns([]);
-    setError(null);
   }
 
   async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    setError(null);
     try {
       const result = await parseSpreadsheetFile(file);
       setParsed(result);
       setBoardName(result.suggestedBoardName);
       setColumns(result.columns);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to read spreadsheet.");
+      notify.error(
+        "Failed to read spreadsheet",
+        err instanceof Error ? err.message : String(err)
+      );
     }
   }
 
@@ -80,12 +81,11 @@ export function ImportBoardModal({
     if (!parsed || !boardName.trim()) return;
     const included = columns.filter((c) => c.include && c.fieldName.trim());
     if (included.length === 0) {
-      setError("Select at least one column to import.");
+      notify.warning("No columns selected", "Select at least one column to import.");
       return;
     }
 
     setImporting(true);
-    setError(null);
     try {
       const board = await createBoard(boardName.trim());
 
@@ -123,10 +123,17 @@ export function ImportBoardModal({
       });
 
       await bulkCreateRecords(board.id, recordsToInsert);
+      notify.success(
+        "Spreadsheet imported",
+        `Created "${board.name}" with ${createdFields.length} fields and ${recordsToInsert.length} records.`
+      );
       reset();
       await onImported(board.id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Import failed.");
+      notify.error(
+        "Import failed",
+        err instanceof Error ? err.message : String(err)
+      );
     } finally {
       setImporting(false);
     }
@@ -231,8 +238,6 @@ export function ImportBoardModal({
               </div>
             </>
           )}
-
-          {error && <p className="text-sm text-destructive">{error}</p>}
         </CardContent>
 
         <CardFooter className="flex justify-end gap-2 border-t pt-4">

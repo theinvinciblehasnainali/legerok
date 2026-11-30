@@ -5,6 +5,7 @@ import {
   getStoredInboxMessages,
   syncMailboxInbox,
 } from "../db";
+import { notify } from "@/lib/notifications";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -27,24 +28,18 @@ export function InboxView({ mailbox }: InboxViewProps) {
   const [messages, setMessages] = useState<StoredInboxMessage[]>([]);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
-  const [syncNotice, setSyncNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [confirmDeleteUid, setConfirmDeleteUid] = useState<number | null>(null);
   const [openMessage, setOpenMessage] = useState<StoredInboxMessage | null>(null);
   const [preferPlainText, setPreferPlainText] = useState(false);
 
   useEffect(() => {
     setPage(1);
-    setSyncNotice(null);
-    setError(null);
     setOpenMessage(null);
     void getStoredInboxMessages(mailbox.id).then(setMessages);
   }, [mailbox.id]);
 
   async function handleSync() {
     setLoading(true);
-    setError(null);
-    setSyncNotice(null);
     try {
       const { addedCount, messages: updated } = await syncMailboxInbox(
         mailbox,
@@ -52,13 +47,19 @@ export function InboxView({ mailbox }: InboxViewProps) {
       );
       setMessages(updated);
       setPage(1);
-      setSyncNotice(
-        addedCount > 0
-          ? `Synced ${addedCount} new ${addedCount === 1 ? "message" : "messages"}.`
-          : "Inbox is up to date."
-      );
+      if (addedCount > 0) {
+        notify.success(
+          "Inbox synced",
+          `Fetched ${addedCount} new ${addedCount === 1 ? "message" : "messages"} for ${mailbox.email}.`
+        );
+      } else {
+        notify.info("Inbox up to date", `No new messages in ${mailbox.email}.`);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      notify.error(
+        "Inbox sync failed",
+        err instanceof Error ? err.message : String(err)
+      );
     } finally {
       setLoading(false);
     }
@@ -70,8 +71,12 @@ export function InboxView({ mailbox }: InboxViewProps) {
       await deleteMailboxMessage(mailbox, confirmDeleteUid);
       setMessages((prev) => prev.filter((m) => m.uid !== confirmDeleteUid));
       if (openMessage?.uid === confirmDeleteUid) setOpenMessage(null);
+      notify.success("Message deleted");
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      notify.error(
+        "Failed to delete message",
+        err instanceof Error ? err.message : String(err)
+      );
     } finally {
       setConfirmDeleteUid(null);
     }
@@ -87,18 +92,11 @@ export function InboxView({ mailbox }: InboxViewProps) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          <span>
-            <span className="font-medium text-foreground">{mailbox.email}</span>
-            {" · "}
-            {messages.length} {messages.length === 1 ? "message" : "messages"} synced
-          </span>
-          {syncNotice && (
-            <span className="text-xs px-2 py-0.5 rounded-full bg-primary/10 text-primary">
-              {syncNotice}
-            </span>
-          )}
-        </div>
+        <span className="text-sm text-muted-foreground">
+          <span className="font-medium text-foreground">{mailbox.email}</span>
+          {" · "}
+          {messages.length} {messages.length === 1 ? "message" : "messages"} synced
+        </span>
         <Button
           size="sm"
           variant="outline"
@@ -109,12 +107,6 @@ export function InboxView({ mailbox }: InboxViewProps) {
           {loading ? "Syncing..." : "Sync Inbox"}
         </Button>
       </div>
-
-      {error && (
-        <div className="text-sm p-3 rounded-xl border bg-destructive/10 border-destructive/30 text-destructive">
-          {error}
-        </div>
-      )}
 
       {messages.length === 0 ? (
         <Card>

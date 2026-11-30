@@ -5,6 +5,7 @@ import {
   sendEmailViaMailbox,
   updateQueueItem,
 } from "../db";
+import { notify } from "@/lib/notifications";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -37,11 +38,14 @@ export function OutboxView({ mailbox, queue, onChanged }: OutboxViewProps) {
         status: "sent",
         sent_at: new Date().toISOString(),
       });
+      notify.success("Email sent", `Sent to ${item.to_email}.`);
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
       await updateQueueItem(item.id, {
         status: "failed",
-        error_message: err instanceof Error ? err.message : String(err),
+        error_message: msg,
       });
+      notify.error("Failed to send email", msg);
     } finally {
       setSendingId(null);
       await onChanged();

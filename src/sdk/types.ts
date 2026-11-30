@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
 import type { Board, Field, RecordItem } from "@/types";
 
 export interface LegeRokSDK {
@@ -21,6 +21,7 @@ export interface LegeRokModule {
   description: string;
   version: string;
   navLabel: string;
+  icon?: ComponentType<{ className?: string }>;
   renderView: (sdk: LegeRokSDK) => ReactNode;
 }
 

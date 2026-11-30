@@ -7,6 +7,7 @@ import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/componen
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
+import { Tooltip } from "@/components/ui/tooltip";
 import { X } from "lucide-react";
 
 interface RecordFormModalProps {
@@ -316,10 +317,21 @@ export function RecordFormModal({
                   <span className="text-destructive">*</span>
                 )}
               </Label>
-              {renderFieldInput(field)}
-              {errors[field.key] && (
-                <p className="text-xs text-destructive">{errors[field.key]}</p>
-              )}
+              <Tooltip
+                open={Boolean(errors[field.key])}
+                content={errors[field.key]}
+                variant="error"
+                autoHideMs={12000}
+                onAutoHide={() =>
+                  setErrors((prev) => {
+                    const next = { ...prev };
+                    delete next[field.key];
+                    return next;
+                  })
+                }
+              >
+                {renderFieldInput(field)}
+              </Tooltip>
             </div>
           ))}
         </CardContent>

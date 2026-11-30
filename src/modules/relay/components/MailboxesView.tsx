@@ -8,6 +8,7 @@ import type {
 import { MAILBOX_PRESETS } from "../presets";
 import { MS_OAUTH_CLIENT_ID } from "../config";
 import { PROVIDER_GUIDES, formatMailboxError } from "../guides";
+import { notify } from "@/lib/notifications";
 import {
   cancelMicrosoftOAuth,
   createMailbox,
@@ -82,11 +83,6 @@ export function MailboxesView({
   const isOAuthProvider = provider === "outlook";
 
   const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<{
-    ok: boolean;
-    msg: string;
-    suggestGuide?: boolean;
-  } | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<RelayMailbox | null>(null);
 
@@ -97,7 +93,6 @@ export function MailboxesView({
   const activeGuide = PROVIDER_GUIDES[provider] ?? null;
 
   function openAddModal() {
-    setTestResult(null);
     setShowAdvanced(provider === "custom");
     setModalOpen(true);
   }
@@ -108,7 +103,6 @@ export function MailboxesView({
       setOauthSigningIn(false);
     }
     setModalOpen(false);
-    setTestResult(null);
   }
 
   function handlePresetChange(nextProvider: MailboxProvider) {
@@ -117,7 +111,6 @@ export function MailboxesView({
       setOauthSigningIn(false);
     }
     setProvider(nextProvider);
-    setTestResult(null);
     setOauthAccessToken(null);
     setOauthRefreshToken(null);
     setOauthExpiresAt(null);
@@ -136,14 +129,13 @@ export function MailboxesView({
 
   async function handleMicrosoftSignIn() {
     if (!MS_OAUTH_CLIENT_ID) {
-      setTestResult({
-        ok: false,
-        msg: "Microsoft OAuth is not configured (missing VITE_MS_OAUTH_CLIENT_ID in .env).",
-      });
+      notify.error(
+        "Microsoft OAuth not configured",
+        "Missing VITE_MS_OAUTH_CLIENT_ID in .env."
+      );
       return;
     }
     setOauthSigningIn(true);
-    setTestResult(null);
     try {
       const res = await startMicrosoftOAuth(MS_OAUTH_CLIENT_ID);
       setOauthAccessToken(res.access_token);
@@ -155,17 +147,15 @@ export function MailboxesView({
         setEmail(res.email);
         if (!name.trim()) setName(res.email);
       }
-      setTestResult({
-        ok: true,
-        msg: res.email
-          ? `Signed in with Microsoft as ${res.email}.`
-          : "Signed in with Microsoft. Enter your Outlook email if not filled automatically.",
-      });
+      notify.success(
+        "Microsoft account authorized",
+        res.email ? `Signed in as ${res.email}.` : "Connected via OAuth 2.0."
+      );
     } catch (err) {
-      setTestResult({
-        ok: false,
-        msg: err instanceof Error ? err.message : String(err),
-      });
+      notify.error(
+        "Microsoft sign-in failed",
+        err instanceof Error ? err.message : String(err)
+      );
     } finally {
       setOauthSigningIn(false);
     }
@@ -173,7 +163,6 @@ export function MailboxesView({
 
   async function handleTest(mb?: RelayMailbox) {
     setTesting(true);
-    setTestResult(null);
     const activeProvider = mb?.provider ?? provider;
     const cleanedPassword =
       activeProvider === "gmail" ? password.replace(/\s+/g, "") : password;
@@ -191,14 +180,15 @@ export function MailboxesView({
         access_token: isOAuthProvider ? oauthAccessToken : null,
       };
       const msg = await testMailboxConnection(target);
-      setTestResult({ ok: true, msg });
+      notify.success("Connection verified", msg);
     } catch (err) {
       const raw = err instanceof Error ? err.message : String(err);
       const formatted = formatMailboxError(raw, activeProvider);
-      setTestResult({
-        ok: false,
-        msg: formatted.message,
-        suggestGuide: formatted.suggestGuide,
+      notify.error("Connection test failed", formatted.message, {
+        action:
+          formatted.suggestGuide && activeGuide
+            ? { label: "Open Setup Guide", onClick: () => setGuideOpen(true) }
+            : undefined,
       });
     } finally {
       setTesting(false);
@@ -213,10 +203,11 @@ export function MailboxesView({
     try {
       const cleanedPassword =
         provider === "gmail" ? password.replace(/\s+/g, "") : password;
+      const savedEmail = email.trim();
       await createMailbox({
-        name: name.trim() || email.trim(),
+        name: name.trim() || savedEmail,
         provider,
-        email: email.trim(),
+        email: savedEmail,
         smtp_host: smtpHost.trim(),
         smtp_port: Number(smtpPort),
         smtp_security: smtpSecurity,
@@ -238,9 +229,14 @@ export function MailboxesView({
       setOauthAccessToken(null);
       setOauthRefreshToken(null);
       setOauthExpiresAt(null);
-      setTestResult(null);
       setModalOpen(false);
+      notify.success("Mailbox added", `${savedEmail} is ready to use.`);
       await onChanged();
+    } catch (err) {
+      notify.error(
+        "Failed to save mailbox",
+        err instanceof Error ? err.message : String(err)
+      );
     } finally {
       setSaving(false);
     }
@@ -262,7 +258,6 @@ export function MailboxesView({
               size="sm"
               onClick={() => {
                 setSelectedMailboxId(null);
-                setTestResult(null);
               }}
             >
               <ArrowLeft className="size-4" />
@@ -349,29 +344,6 @@ export function MailboxesView({
                   <p className="font-medium">{selectedMailbox.daily_limit}/day</p>
                 </div>
               </div>
-
-              {testResult && (
-                <div
-                  className={`text-sm p-3 rounded-xl border space-y-2 ${
-                    testResult.ok
-                      ? "bg-primary/10 border-primary/30 text-primary"
-                      : "bg-destructive/10 border-destructive/30 text-destructive"
-                  }`}
-                >
-                  <p>{testResult.msg}</p>
-                  {testResult.suggestGuide && activeGuide && (
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      onClick={() => setGuideOpen(true)}
-                    >
-                      <BookOpen className="size-3.5" />
-                      Open Setup Guide
-                    </Button>
-                  )}
-                </div>
-              )}
 
               <div className="flex items-center justify-between pt-2 border-t">
                 <Button
@@ -462,7 +434,6 @@ export function MailboxesView({
                 onClick={() => {
                   setSelectedMailboxId(mb.id);
                   setSubTab(pendingCount > 0 ? "outbox" : "inbox");
-                  setTestResult(null);
                 }}
                 className="cursor-pointer hover:ring-primary/40 transition-all"
               >
@@ -485,20 +456,7 @@ export function MailboxesView({
                       Limit: {mb.daily_limit}/day
                     </p>
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setConfirmDelete(mb);
-                      }}
-                      title="Remove mailbox"
-                    >
-                      <Trash2 className="size-4 text-destructive" />
-                    </Button>
-                    <ArrowRight className="size-4 text-muted-foreground" />
-                  </div>
+                  <ArrowRight className="size-4 text-muted-foreground shrink-0" />
                 </CardContent>
               </Card>
             );
@@ -778,28 +736,6 @@ export function MailboxesView({
                 )}
               </div>
 
-              {testResult && (
-                <div
-                  className={`text-sm p-3 rounded-xl border space-y-2 ${
-                    testResult.ok
-                      ? "bg-primary/10 border-primary/30 text-primary"
-                      : "bg-destructive/10 border-destructive/30 text-destructive"
-                  }`}
-                >
-                  <p>{testResult.msg}</p>
-                  {testResult.suggestGuide && activeGuide && (
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      onClick={() => setGuideOpen(true)}
-                    >
-                      <BookOpen className="size-3.5" />
-                      Open Setup Guide
-                    </Button>
-                  )}
-                </div>
-              )}
             </form>
 
             <CardFooter className="flex items-center justify-end gap-2 border-t pt-4">

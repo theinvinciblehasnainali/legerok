@@ -138,5 +138,6 @@ export const relayModule: LegeRokModule = {
     "Connect any mailbox via SMTP/IMAP, link LegeRok boards to multi-step campaigns, and send with HITL approval or scheduled automation.",
   version: "0.1.0",
   navLabel: "Relay",
+  icon: Mail,
   renderView: (sdk) => <RelayDashboard sdk={sdk} />,
 };

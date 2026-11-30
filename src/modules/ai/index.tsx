@@ -10,12 +10,13 @@ import {
   type ChatMessage,
 } from "./provider";
 import { getModuleStates } from "@/lib/modules";
+import { notify } from "@/lib/notifications";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
-import { Bot, Check, Send, Settings, ShieldAlert, X } from "lucide-react";
+import { Bot, Check, Send, Settings, ShieldAlert, Sparkles, X } from "lucide-react";
 
 interface PendingConfirmation {
   tool: AppTool;
@@ -32,12 +33,10 @@ function AiAssistantView({ sdk: _sdk }: { sdk: LegeRokSDK }) {
     model: "gpt-4o-mini",
   });
   const [showSettings, setShowSettings] = useState(false);
-  const [savedNotice, setSavedNotice] = useState(false);
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [running, setRunning] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [pendingConfirm, setPendingConfirm] =
     useState<PendingConfirmation | null>(null);
 
@@ -139,7 +138,6 @@ function AiAssistantView({ sdk: _sdk }: { sdk: LegeRokSDK }) {
   async function handleSend(e: React.FormEvent) {
     e.preventDefault();
     if (!input.trim() || running) return;
-    setError(null);
     const nextHistory: ChatMessage[] = [
       ...messages,
       { role: "user", content: input.trim() },
@@ -150,7 +148,10 @@ function AiAssistantView({ sdk: _sdk }: { sdk: LegeRokSDK }) {
     try {
       await runAgentLoop(nextHistory);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      notify.error(
+        "AI request failed",
+        err instanceof Error ? err.message : String(err)
+      );
     } finally {
       setRunning(false);
     }
@@ -179,7 +180,10 @@ function AiAssistantView({ sdk: _sdk }: { sdk: LegeRokSDK }) {
       setMessages(nextHistory);
       await runAgentLoop(nextHistory);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      notify.error(
+        "AI action failed",
+        err instanceof Error ? err.message : String(err)
+      );
     } finally {
       setRunning(false);
     }
@@ -291,9 +295,6 @@ function AiAssistantView({ sdk: _sdk }: { sdk: LegeRokSDK }) {
               </div>
             </CardContent>
             <CardFooter className="flex items-center justify-end gap-2 border-t pt-4">
-              {savedNotice && (
-                <span className="text-xs text-primary">Saved!</span>
-              )}
               <Button
                 type="button"
                 variant="outline"
@@ -306,11 +307,8 @@ function AiAssistantView({ sdk: _sdk }: { sdk: LegeRokSDK }) {
                 size="sm"
                 onClick={async () => {
                   await saveAiConfig(config);
-                  setSavedNotice(true);
-                  setTimeout(() => {
-                    setSavedNotice(false);
-                    setShowSettings(false);
-                  }, 600);
+                  setShowSettings(false);
+                  notify.success("AI settings saved");
                 }}
               >
                 Save Settings
@@ -378,12 +376,6 @@ function AiAssistantView({ sdk: _sdk }: { sdk: LegeRokSDK }) {
               </div>
             </div>
           )}
-
-          {error && (
-            <p className="text-xs text-destructive p-2 rounded-lg bg-destructive/10">
-              {error}
-            </p>
-          )}
         </CardContent>
 
         <form onSubmit={handleSend} className="p-3 border-t flex gap-2">
@@ -411,5 +403,6 @@ export const aiModule: LegeRokModule = {
     "Bring your own API key (OpenAI, Gemini, OpenRouter, or local Ollama) to control boards, records, and Relay campaigns via local tools.",
   version: "0.1.0",
   navLabel: "AI Assistant",
+  icon: Sparkles,
   renderView: (sdk) => <AiAssistantView sdk={sdk} />,
 };

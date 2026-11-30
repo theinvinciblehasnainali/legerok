@@ -17,13 +17,14 @@ import {
   updateCampaignStatus,
 } from "../db";
 import { parseRecordData } from "@/lib/records";
+import { notify } from "@/lib/notifications";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { Play, Plus, Send, Trash2, X } from "lucide-react";
+import { Play, Plus, Trash2, X } from "lucide-react";
 
 interface CampaignsViewProps {
   sdk: LegeRokSDK;
@@ -71,7 +72,6 @@ export function CampaignsView({
   const [stepBody, setStepBody] = useState("");
   const [addingStep, setAddingStep] = useState(false);
   const [generating, setGenerating] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<RelayCampaign | null>(null);
 
   useEffect(() => {
@@ -159,7 +159,6 @@ export function CampaignsView({
   async function handleGenerateQueue() {
     if (!selectedCampaign || steps.length === 0) return;
     setGenerating(true);
-    setNotice(null);
     try {
       const records = await sdk.records.listByBoard(selectedCampaign.board_id);
       let queuedCount = 0;
@@ -199,10 +198,17 @@ export function CampaignsView({
 
       await updateCampaignStatus(selectedCampaign.id, "active");
       await onChanged();
-      setNotice(
+      notify.success(
+        "Emails queued",
         `Queued ${queuedCount} emails (${
           selectedCampaign.mode === "auto" ? "scheduled" : "awaiting approval"
-        }).`
+        }).`,
+        { action: { label: "View Outbox", onClick: onGoToOutbox } }
+      );
+    } catch (err) {
+      notify.error(
+        "Queue generation failed",
+        err instanceof Error ? err.message : String(err)
       );
     } finally {
       setGenerating(false);
@@ -324,16 +330,6 @@ export function CampaignsView({
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                  {notice && (
-                    <div className="p-3 rounded-xl border bg-primary/10 border-primary/30 text-sm flex items-center justify-between">
-                      <span>{notice}</span>
-                      <Button size="xs" onClick={onGoToOutbox}>
-                        <Send className="size-3" />
-                        View Outbox
-                      </Button>
-                    </div>
-                  )}
-
                   {steps.length === 0 ? (
                     <div className="py-8 text-center text-sm text-muted-foreground border rounded-xl space-y-2">
                       <p>No sequence steps yet.</p>

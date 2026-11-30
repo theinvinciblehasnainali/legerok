@@ -1,16 +1,12 @@
-import { useState } from "react";
-import { deleteBoard } from "@/lib/boards";
 import type { Board } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { ArrowRight, FileSpreadsheet, Plus, Trash2 } from "lucide-react";
+import { ArrowRight, FileSpreadsheet, Plus } from "lucide-react";
 
 interface BoardListProps {
   boards: Board[];
   loading: boolean;
   onOpenBoard: (boardId: string) => void;
-  onBoardsChanged: () => Promise<void>;
   onOpenCreate: () => void;
   onOpenImport: () => void;
 }
@@ -19,23 +15,9 @@ export function BoardList({
   boards,
   loading,
   onOpenBoard,
-  onBoardsChanged,
   onOpenCreate,
   onOpenImport,
 }: BoardListProps) {
-  const [confirmDelete, setConfirmDelete] = useState<Board | null>(null);
-
-  async function handleDeleteConfirmed() {
-    if (!confirmDelete) return;
-    try {
-      await deleteBoard(confirmDelete.id);
-      setConfirmDelete(null);
-      await onBoardsChanged();
-    } catch (err) {
-      console.error("Failed to delete board:", err);
-    }
-  }
-
   if (loading) {
     return (
       <div className="flex items-center justify-center h-full">
@@ -103,35 +85,12 @@ export function BoardList({
                     </p>
                   )}
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setConfirmDelete(board);
-                    }}
-                    title="Delete board"
-                  >
-                    <Trash2 className="size-4 text-destructive" />
-                  </Button>
-                  <ArrowRight className="size-4 text-muted-foreground" />
-                </div>
+                <ArrowRight className="size-4 text-muted-foreground shrink-0" />
               </CardContent>
             </Card>
           ))
         )}
       </div>
-
-      <ConfirmDialog
-        open={!!confirmDelete}
-        title="Delete board?"
-        description={`Delete "${confirmDelete?.name}" and all of its fields and records? This cannot be undone.`}
-        confirmLabel="Delete"
-        destructive
-        onConfirm={() => void handleDeleteConfirmed()}
-        onCancel={() => setConfirmDelete(null)}
-      />
     </div>
   );
 }
