@@ -1,8 +1,11 @@
 import type { Field, RecordData, RecordItem } from "@/types";
+import { parseRecordData } from "@/lib/records";
 import { evaluateGroup, type EvalContext } from "./conditions";
 import { buildFieldMap } from "./reminders";
 import type {
   AnyRule,
+  DefaultsRule,
+  DuplicateRule,
   FormLogicRule,
   ValidationRule,
 } from "./types";
@@ -13,6 +16,14 @@ export function isValidation(rule: AnyRule): rule is ValidationRule {
 
 export function isFormLogic(rule: AnyRule): rule is FormLogicRule {
   return rule.kind === "form_logic";
+}
+
+export function isDefaults(rule: AnyRule): rule is DefaultsRule {
+  return rule.kind === "defaults";
+}
+
+export function isDuplicate(rule: AnyRule): rule is DuplicateRule {
+  return rule.kind === "duplicate";
 }
 
 /** Rules that act while a record is being edited in the form. */
@@ -113,5 +124,121 @@ export function computeViolations(
       targetField,
     });
   }
+  return violations;
+}
+
+function formatLocalDate(d: Date, withTime: boolean): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const datePart = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return withTime ? `${datePart}T${pad(d.getHours())}:${pad(d.getMinutes())}` : datePart;
+}
+
+/** Applies enabled Defaults rules to a newly initialized record. */
+export function applyDefaultRules(
+  rules: AnyRule[],
+  fields: Field[],
+  baseData: RecordData,
+  now = new Date()
+): RecordData {
+  const defaults = rules.filter(isDefaults).filter((r) => r.enabled);
+  if (defaults.length === 0) return baseData;
+
+  const fieldsByKey = new Map(fields.map((f) => [f.key, f]));
+  const next: RecordData = { ...baseData };
+
+  for (const rule of defaults) {
+    const key = rule.config.field;
+    if (!key) continue;
+    const field = fieldsByKey.get(key);
+    if (!field) continue;
+
+    if (
+      rule.config.useToday &&
+      (field.type === "date" || field.type === "datetime")
+    ) {
+      next[key] = formatLocalDate(now, field.type === "datetime");
+    } else {
+      next[key] = rule.config.value;
+    }
+  }
+  return next;
+}
+
+function normalizeComparable(val: unknown): string {
+  if (val === undefined || val === null) return "";
+  if (Array.isArray(val)) return val.map((v) => String(v).trim().toLowerCase()).sort().join("|");
+  return String(val).trim().toLowerCase();
+}
+
+/** Checks enabled Duplicate detection rules against existing board records. */
+export function computeDuplicateViolations(
+  rules: AnyRule[],
+  fields: Field[],
+  data: RecordData,
+  existingRecords: RecordItem[],
+  editing: RecordItem | null,
+  hiddenFields: Set<string>
+): RuleViolation[] {
+  const dupRules = rules.filter(isDuplicate).filter((r) => r.enabled);
+  if (dupRules.length === 0) return [];
+
+  const fieldsByKey = new Map(fields.map((f) => [f.key, f]));
+  const violations: RuleViolation[] = [];
+
+  for (const rule of dupRules) {
+    const activeKeys = rule.config.fields.filter(
+      (k) => fieldsByKey.has(k) && !hiddenFields.has(k)
+    );
+    if (activeKeys.length === 0) continue;
+
+    const currentVals = new Map<string, string>();
+    for (const k of activeKeys) {
+      currentVals.set(k, normalizeComparable(data[k]));
+    }
+
+    // If all checked fields are empty (or for 'all' mode, any is empty), skip.
+    const nonEmptyKeys = activeKeys.filter((k) => currentVals.get(k) !== "");
+    if (nonEmptyKeys.length === 0) continue;
+    if (rule.config.matchMode === "all" && nonEmptyKeys.length < activeKeys.length) {
+      continue;
+    }
+
+    let matchedField: string | null = null;
+    for (const rec of existingRecords) {
+      if (editing && rec.id === editing.id) continue;
+      const recData = parseRecordData(rec.data);
+
+      if (rule.config.matchMode === "all") {
+        const allMatch = activeKeys.every(
+          (k) => normalizeComparable(recData[k]) === currentVals.get(k)
+        );
+        if (allMatch) {
+          matchedField = activeKeys[0];
+          break;
+        }
+      } else {
+        const hit = nonEmptyKeys.find(
+          (k) => normalizeComparable(recData[k]) === currentVals.get(k)
+        );
+        if (hit) {
+          matchedField = hit;
+          break;
+        }
+      }
+    }
+
+    if (matchedField) {
+      const fieldName = fieldsByKey.get(matchedField)?.name ?? matchedField;
+      violations.push({
+        ruleId: rule.id,
+        severity: rule.config.severity,
+        message:
+          rule.config.message.trim() ||
+          `A record with this ${fieldName} already exists.`,
+        targetField: matchedField,
+      });
+    }
+  }
+
   return violations;
 }

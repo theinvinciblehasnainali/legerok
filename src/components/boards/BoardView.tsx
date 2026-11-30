@@ -2,7 +2,12 @@ import { useEffect, useMemo, useState } from "react";
 import type { Board, Field, RecordItem } from "@/types";
 import { getBoard, updateBoard } from "@/lib/boards";
 import { getFields } from "@/lib/fields";
-import { deleteRecord, getRecords, parseRecordData } from "@/lib/records";
+import {
+  deleteRecord,
+  getRecords,
+  parseRecordData,
+  setRecordArchived,
+} from "@/lib/records";
 import { exportBoard } from "@/lib/spreadsheet";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -20,6 +25,7 @@ import { runReminderCheck } from "@/lib/rules/runner";
 import type { AnyRule } from "@/lib/rules/types";
 import {
   AlertCircle,
+  Archive,
   BellRing,
   Check,
   Columns3,
@@ -42,6 +48,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
   const [rules, setRules] = useState<AnyRule[]>([]);
   const [rulesModalOpen, setRulesModalOpen] = useState(false);
   const [needsAttentionOnly, setNeedsAttentionOnly] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
   const [now, setNow] = useState(() => new Date());
   const [loading, setLoading] = useState(true);
 
@@ -88,6 +95,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     setSort(null);
     setIsRenaming(false);
     setNeedsAttentionOnly(false);
+    setShowArchived(false);
     void loadAll(true);
   }, [boardId]);
 
@@ -97,12 +105,18 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     return () => clearInterval(timer);
   }, []);
 
+  const activeRecordsList = useMemo(
+    () => records.filter((r) => !r.archived_at),
+    [records]
+  );
+  const archivedCount = records.length - activeRecordsList.length;
+
   const reminderRules = useMemo(() => rules.filter(isReminder), [rules]);
   const hasEnabledReminders = reminderRules.some((r) => r.enabled);
 
   const activeReminders = useMemo(
-    () => computeActiveReminders(reminderRules, fields, records, now),
-    [reminderRules, fields, records, now]
+    () => computeActiveReminders(reminderRules, fields, activeRecordsList, now),
+    [reminderRules, fields, activeRecordsList, now]
   );
 
   const formatting = useMemo(
@@ -116,6 +130,9 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     const fv = filterValue.trim().toLowerCase();
 
     const filtered = records.filter((rec) => {
+      if (showArchived ? !rec.archived_at : Boolean(rec.archived_at)) {
+        return false;
+      }
       const data = parseRecordData(rec.data);
 
       if (needsAttentionOnly && !activeReminders.has(rec.id)) return false;
@@ -158,6 +175,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     filterValue,
     sort,
     needsAttentionOnly,
+    showArchived,
     activeReminders,
   ]);
 
@@ -188,6 +206,11 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     if (!confirmDeleteRecord) return;
     await deleteRecord(confirmDeleteRecord.id);
     setConfirmDeleteRecord(null);
+    await loadAll();
+  }
+
+  async function handleToggleArchive(rec: RecordItem) {
+    await setRecordArchived(rec.id, !rec.archived_at);
     await loadAll();
   }
 
@@ -369,7 +392,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
             )}
           </div>
 
-          {hasEnabledReminders && (
+          {hasEnabledReminders && !showArchived && (
             <button
               type="button"
               onClick={() => setNeedsAttentionOnly((v) => !v)}
@@ -386,6 +409,25 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
               Needs attention
               <span className="text-xs px-1.5 rounded-full bg-background/70">
                 {activeReminders.size}
+              </span>
+            </button>
+          )}
+
+          {(archivedCount > 0 || showArchived) && (
+            <button
+              type="button"
+              onClick={() => setShowArchived((v) => !v)}
+              aria-pressed={showArchived}
+              className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-4xl border text-sm transition-colors ${
+                showArchived
+                  ? "bg-primary/15 border-primary/40 text-primary font-medium"
+                  : "bg-background border-border text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <Archive className="size-4" />
+              Archived
+              <span className="text-xs px-1.5 rounded-full bg-background/70">
+                {archivedCount}
               </span>
             </button>
           )}
@@ -441,6 +483,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
             setRecordModalOpen(true);
           }}
           onDelete={(rec) => setConfirmDeleteRecord(rec)}
+          onToggleArchive={(rec) => void handleToggleArchive(rec)}
           reminders={activeReminders}
           formatting={formatting}
         />
@@ -472,6 +515,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
         open={recordModalOpen}
         boardId={board.id}
         fields={fields}
+        records={records}
         rules={rules}
         editingRecord={editingRecord}
         onClose={() => {

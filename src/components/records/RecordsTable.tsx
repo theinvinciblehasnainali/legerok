@@ -5,7 +5,15 @@ import type { ReminderRule } from "@/lib/rules/types";
 import type { RecordFormat } from "@/lib/rules/formatting";
 import { Button } from "@/components/ui/button";
 import { Tooltip } from "@/components/ui/tooltip";
-import { ArrowDown, ArrowUp, ArrowUpDown, Pencil, Trash2 } from "lucide-react";
+import {
+  Archive,
+  ArchiveRestore,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Pencil,
+  Trash2,
+} from "lucide-react";
 
 export interface SortState {
   fieldKey: string;
@@ -19,6 +27,7 @@ interface RecordsTableProps {
   onToggleSort: (fieldKey: string) => void;
   onEdit: (record: RecordItem) => void;
   onDelete: (record: RecordItem) => void;
+  onToggleArchive?: (record: RecordItem) => void;
   /** record id -> reminders currently active for that record. */
   reminders: Map<string, ReminderRule[]>;
   /** record id -> conditional formatting for that record. */
@@ -122,6 +131,7 @@ export function RecordsTable({
   onToggleSort,
   onEdit,
   onDelete,
+  onToggleArchive,
   reminders,
   formatting,
 }: RecordsTableProps) {
@@ -207,6 +217,24 @@ export function RecordsTable({
                       >
                         <Pencil className="size-3.5" />
                       </Button>
+                      {onToggleArchive && (
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          onClick={() => onToggleArchive(record)}
+                          title={
+                            record.archived_at
+                              ? "Unarchive record"
+                              : "Archive record"
+                          }
+                        >
+                          {record.archived_at ? (
+                            <ArchiveRestore className="size-3.5" />
+                          ) : (
+                            <Archive className="size-3.5" />
+                          )}
+                        </Button>
+                      )}
                       <Button
                         variant="ghost"
                         size="icon-xs"

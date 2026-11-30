@@ -13,7 +13,10 @@ export type RuleKind =
   | "format"
   | "validation"
   | "form_logic"
-  | "automation";
+  | "automation"
+  | "defaults"
+  | "duplicate"
+  | "lifecycle";
 
 export interface RuleBase<K extends RuleKind, C> {
   id: string;
@@ -208,9 +211,47 @@ export interface AutomationConfig {
 
 export type AutomationRule = RuleBase<"automation", AutomationConfig>;
 
+/* ------------------------- Defaults & auto-fill ---------------------- */
+
+export interface DefaultsConfig {
+  field: string | null;
+  value: string | boolean | string[];
+  /** For date/datetime fields: pre-fill with current date/time. */
+  useToday?: boolean;
+}
+
+export type DefaultsRule = RuleBase<"defaults", DefaultsConfig>;
+
+/* -------------------------- Duplicate detection ---------------------- */
+
+export interface DuplicateConfig {
+  /** Field keys checked for duplicate values against existing records. */
+  fields: string[];
+  /** 'any' = match if any selected field duplicates; 'all' = all selected fields must match together. */
+  matchMode: "any" | "all";
+  severity: "error" | "warning";
+  message: string;
+}
+
+export type DuplicateRule = RuleBase<"duplicate", DuplicateConfig>;
+
+/* ----------------------------- Lifecycle ----------------------------- */
+
+export interface LifecycleConfig {
+  action: "archive" | "notify";
+  when: ConditionGroup;
+  /** When action is 'archive', also post a summary notification. */
+  notifyOnArchive?: boolean;
+}
+
+export type LifecycleRule = RuleBase<"lifecycle", LifecycleConfig>;
+
 export type AnyRule =
   | ReminderRule
   | FormatRule
   | ValidationRule
   | FormLogicRule
-  | AutomationRule;
+  | AutomationRule
+  | DefaultsRule
+  | DuplicateRule
+  | LifecycleRule;

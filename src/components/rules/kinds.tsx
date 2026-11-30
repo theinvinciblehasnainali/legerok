@@ -1,8 +1,11 @@
 import type { Field, RecordItem } from "@/types";
 import type { AnyRule, RuleKind } from "@/lib/rules/types";
 import { AutomationPanel } from "./AutomationPanel";
+import { DefaultsPanel } from "./DefaultsPanel";
+import { DuplicatePanel } from "./DuplicatePanel";
 import { FormatPanel } from "./FormatPanel";
 import { FormLogicPanel } from "./FormLogicPanel";
+import { LifecyclePanel } from "./LifecyclePanel";
 import { ReminderPanel } from "./ReminderPanel";
 import { ValidationPanel } from "./ValidationPanel";
 
@@ -35,5 +38,8 @@ export const RULE_KINDS: RuleKindDef[] = [
   { kind: "format", label: "Formatting", Panel: FormatPanel },
   { kind: "validation", label: "Validation", Panel: ValidationPanel },
   { kind: "form_logic", label: "Form behavior", Panel: FormLogicPanel },
+  { kind: "defaults", label: "Defaults", Panel: DefaultsPanel },
+  { kind: "duplicate", label: "Duplicates", Panel: DuplicatePanel },
   { kind: "automation", label: "Automations", Panel: AutomationPanel },
+  { kind: "lifecycle", label: "Lifecycle", Panel: LifecyclePanel },
 ];

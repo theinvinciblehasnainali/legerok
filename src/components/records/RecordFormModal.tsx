@@ -3,7 +3,12 @@ import type { Field, FieldValue, RecordData, RecordItem } from "@/types";
 import { parseFieldOptions } from "@/lib/fields";
 import { notify } from "@/lib/notifications";
 import { createRecord, parseRecordData, updateRecord } from "@/lib/records";
-import { computeFormLogic, computeViolations } from "@/lib/rules/formRules";
+import {
+  applyDefaultRules,
+  computeDuplicateViolations,
+  computeFormLogic,
+  computeViolations,
+} from "@/lib/rules/formRules";
 import type { AnyRule } from "@/lib/rules/types";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -18,6 +23,7 @@ interface RecordFormModalProps {
   open: boolean;
   boardId: string;
   fields: Field[];
+  records?: RecordItem[];
   rules?: AnyRule[];
   editingRecord: RecordItem | null;
   onClose: () => void;
@@ -28,6 +34,7 @@ export function RecordFormModal({
   open,
   boardId,
   fields,
+  records = [],
   rules = [],
   editingRecord,
   onClose,
@@ -53,7 +60,7 @@ export function RecordFormModal({
         else if (f.type === "multi_select") initial[f.key] = [];
         else initial[f.key] = "";
       }
-      setFormData(initial);
+      setFormData(applyDefaultRules(rules, fields, initial));
     }
     setErrors({});
     setWarnings({});
@@ -126,13 +133,23 @@ export function RecordFormModal({
       }
     }
 
-    const violations = computeViolations(
-      rules,
-      fields,
-      formData,
-      editingRecord,
-      formLogic.hidden
-    );
+    const violations = [
+      ...computeViolations(
+        rules,
+        fields,
+        formData,
+        editingRecord,
+        formLogic.hidden
+      ),
+      ...computeDuplicateViolations(
+        rules,
+        fields,
+        formData,
+        records,
+        editingRecord,
+        formLogic.hidden
+      ),
+    ];
     const generalErrors: string[] = [];
     const warningMessages: string[] = [];
 
@@ -170,13 +187,23 @@ export function RecordFormModal({
   }
 
   async function handleSave(addAnother: boolean, ignoreWarnings = false) {
-    const violations = computeViolations(
-      rules,
-      fields,
-      formData,
-      editingRecord,
-      formLogic.hidden
-    );
+    const violations = [
+      ...computeViolations(
+        rules,
+        fields,
+        formData,
+        editingRecord,
+        formLogic.hidden
+      ),
+      ...computeDuplicateViolations(
+        rules,
+        fields,
+        formData,
+        records,
+        editingRecord,
+        formLogic.hidden
+      ),
+    ];
     const isValid = validate(ignoreWarnings);
     if (!isValid) {
       if (!ignoreWarnings) {
@@ -222,7 +249,7 @@ export function RecordFormModal({
           else if (f.type === "multi_select") fresh[f.key] = [];
           else fresh[f.key] = "";
         }
-        setFormData(fresh);
+        setFormData(applyDefaultRules(rules, fields, fresh));
         setErrors({});
       } else {
         onClose();

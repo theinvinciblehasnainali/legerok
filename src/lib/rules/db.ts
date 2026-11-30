@@ -5,10 +5,16 @@ import type {
   AutomationConfig,
   AutomationRule,
   ConditionGroup,
+  DefaultsConfig,
+  DefaultsRule,
+  DuplicateConfig,
+  DuplicateRule,
   FormatConfig,
   FormatRule,
   FormLogicConfig,
   FormLogicRule,
+  LifecycleConfig,
+  LifecycleRule,
   ReminderConfig,
   ReminderRule,
   RuleKind,
@@ -91,6 +97,70 @@ function parseValidationConfig(json: string): ValidationConfig {
 
 export function defaultFormLogicConfig(): FormLogicConfig {
   return { effect: "hide", targetField: null, when: { ...EMPTY_GROUP } };
+}
+
+export function defaultDefaultsConfig(): DefaultsConfig {
+  return { field: null, value: "", useToday: false };
+}
+
+function parseDefaultsConfig(json: string): DefaultsConfig {
+  let raw: Partial<DefaultsConfig> = {};
+  try {
+    raw = JSON.parse(json) as Partial<DefaultsConfig>;
+  } catch {
+    // fall through
+  }
+  return {
+    field: raw.field ?? null,
+    value: raw.value ?? "",
+    useToday: Boolean(raw.useToday),
+  };
+}
+
+export function defaultDuplicateConfig(): DuplicateConfig {
+  return {
+    fields: [],
+    matchMode: "any",
+    severity: "warning",
+    message: "",
+  };
+}
+
+function parseDuplicateConfig(json: string): DuplicateConfig {
+  let raw: Partial<DuplicateConfig> = {};
+  try {
+    raw = JSON.parse(json) as Partial<DuplicateConfig>;
+  } catch {
+    // fall through
+  }
+  return {
+    fields: Array.isArray(raw.fields) ? raw.fields : [],
+    matchMode: raw.matchMode === "all" ? "all" : "any",
+    severity: raw.severity === "error" ? "error" : "warning",
+    message: typeof raw.message === "string" ? raw.message : "",
+  };
+}
+
+export function defaultLifecycleConfig(): LifecycleConfig {
+  return {
+    action: "archive",
+    when: { ...EMPTY_GROUP },
+    notifyOnArchive: true,
+  };
+}
+
+function parseLifecycleConfig(json: string): LifecycleConfig {
+  let raw: Partial<LifecycleConfig> = {};
+  try {
+    raw = JSON.parse(json) as Partial<LifecycleConfig>;
+  } catch {
+    // fall through
+  }
+  return {
+    action: raw.action === "notify" ? "notify" : "archive",
+    when: normalizeGroup(raw.when),
+    notifyOnArchive: raw.notifyOnArchive !== false,
+  };
 }
 
 export function defaultAutomationConfig(): AutomationConfig {
@@ -200,6 +270,48 @@ function rowToRule(row: RuleRow): AnyRule | null {
       enabled: row.enabled === 1,
       position: row.position,
       config: parseAutomationConfig(row.config),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+    return rule;
+  }
+  if (row.kind === "defaults") {
+    const rule: DefaultsRule = {
+      id: row.id,
+      boardId: row.board_id,
+      kind: "defaults",
+      name: row.name,
+      enabled: row.enabled === 1,
+      position: row.position,
+      config: parseDefaultsConfig(row.config),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+    return rule;
+  }
+  if (row.kind === "duplicate") {
+    const rule: DuplicateRule = {
+      id: row.id,
+      boardId: row.board_id,
+      kind: "duplicate",
+      name: row.name,
+      enabled: row.enabled === 1,
+      position: row.position,
+      config: parseDuplicateConfig(row.config),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+    return rule;
+  }
+  if (row.kind === "lifecycle") {
+    const rule: LifecycleRule = {
+      id: row.id,
+      boardId: row.board_id,
+      kind: "lifecycle",
+      name: row.name,
+      enabled: row.enabled === 1,
+      position: row.position,
+      config: parseLifecycleConfig(row.config),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -380,6 +492,50 @@ export async function updateAutomationRule(
   input: { name: string; enabled: boolean; config: AutomationConfig }
 ): Promise<void> {
   await updateRuleRow(id, input);
+}
+
+export async function createDefaultsRule(
+  boardId: string,
+  input: { name: string; enabled?: boolean; config: DefaultsConfig }
+): Promise<void> {
+  await insertRule("defaults", boardId, input);
+}
+
+export async function updateDefaultsRule(
+  id: string,
+  input: { name: string; enabled: boolean; config: DefaultsConfig }
+): Promise<void> {
+  await updateRuleRow(id, input);
+}
+
+export async function createDuplicateRule(
+  boardId: string,
+  input: { name: string; enabled?: boolean; config: DuplicateConfig }
+): Promise<void> {
+  await insertRule("duplicate", boardId, input);
+}
+
+export async function updateDuplicateRule(
+  id: string,
+  input: { name: string; enabled: boolean; config: DuplicateConfig }
+): Promise<void> {
+  await updateRuleRow(id, input);
+}
+
+export async function createLifecycleRule(
+  boardId: string,
+  input: { name: string; enabled?: boolean; config: LifecycleConfig }
+): Promise<void> {
+  await insertRule("lifecycle", boardId, input);
+}
+
+export async function updateLifecycleRule(
+  id: string,
+  input: { name: string; enabled: boolean; config: LifecycleConfig }
+): Promise<void> {
+  await updateRuleRow(id, input);
+  const db = await getDb();
+  await db.execute("DELETE FROM rule_alert_state WHERE rule_id = $1", [id]);
 }
 
 /** Persist a new order for rules (first id = highest priority). */

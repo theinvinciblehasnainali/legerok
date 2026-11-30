@@ -225,6 +225,14 @@ pub fn run() {
             "#,
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 8,
+            description: "add_archived_at_to_records",
+            sql: r#"
+                ALTER TABLE records ADD COLUMN archived_at TEXT;
+            "#,
+            kind: MigrationKind::Up,
+        },
     ];
 
     tauri::Builder::default()

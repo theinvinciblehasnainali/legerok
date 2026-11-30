@@ -48,6 +48,7 @@ export interface RecordItem {
   id: string;
   board_id: string;
   data: string; // JSON string of RecordData
+  archived_at?: string | null;
   created_at: string;
   updated_at: string;
 }

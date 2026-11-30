@@ -70,6 +70,18 @@ export async function deleteRecord(id: string): Promise<void> {
   await db.execute("DELETE FROM records WHERE id = $1", [id]);
 }
 
+export async function setRecordArchived(
+  id: string,
+  archived: boolean
+): Promise<void> {
+  const db = await getDb();
+  const archivedAt = archived ? new Date().toISOString() : null;
+  await db.execute("UPDATE records SET archived_at = $1 WHERE id = $2", [
+    archivedAt,
+    id,
+  ]);
+}
+
 export async function bulkCreateRecords(
   boardId: string,
   rows: RecordData[]
