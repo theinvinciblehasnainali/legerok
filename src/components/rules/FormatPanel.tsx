@@ -6,7 +6,6 @@ import {
   Pencil,
   Plus,
   Trash2,
-  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -45,6 +44,7 @@ import type {
 import { ConditionBuilder } from "./ConditionBuilder";
 import { MatchPreview } from "./MatchPreview";
 import type { RulePanelProps } from "./kinds";
+import { useDraftDirty } from "./useDraftDirty";
 
 interface Draft {
   id: string | null;
@@ -60,12 +60,15 @@ export function FormatPanel({
   fields,
   records,
   rules,
-  onClose,
   onChanged,
+  onDirtyChange,
+  requestDiscard,
 }: RulePanelProps) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<FormatRule | null>(null);
+
+  useDraftDirty(draft, onDirtyChange);
 
   const conditionFields = useMemo(() => getConditionFields(fields), [fields]);
   const fieldMap = useMemo(() => buildFieldMap(fields), [fields]);
@@ -223,9 +226,6 @@ export function FormatPanel({
               : "Color rows or cells automatically based on their field values."}
           </CardDescription>
         </div>
-        <Button variant="ghost" size="icon-sm" onClick={onClose}>
-          <X className="size-4" />
-        </Button>
       </CardHeader>
 
       {draft ? (
@@ -329,7 +329,11 @@ export function FormatPanel({
             <Button
               type="button"
               variant="outline"
-              onClick={() => setDraft(null)}
+              onClick={() =>
+                requestDiscard
+                  ? requestDiscard(() => setDraft(null))
+                  : setDraft(null)
+              }
               disabled={saving}
             >
               Back
@@ -430,12 +434,12 @@ export function FormatPanel({
                           <Pencil className="size-3.5" />
                         </Button>
                         <Button
-                          variant="ghost"
+                          variant="destructive"
                           size="icon-xs"
                           title="Delete rule"
                           onClick={() => setConfirmDelete(rule)}
                         >
-                          <Trash2 className="size-3.5 text-destructive" />
+                          <Trash2 className="size-3.5" />
                         </Button>
                       </div>
                     </li>

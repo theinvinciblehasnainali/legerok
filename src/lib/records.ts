@@ -1,5 +1,6 @@
 import { getDb } from "./db";
 import { runBoardAutomations } from "./rules/automations";
+import { runBoardRelayHooks } from "./rules/relayHooks";
 import type { RecordData, RecordItem } from "@/types";
 import { v4 as uuidv4 } from "uuid";
 
@@ -36,7 +37,9 @@ export async function createRecord(boardId: string, data: RecordData): Promise<R
   );
 
   const rows = await db.select<RecordItem[]>("SELECT * FROM records WHERE id = $1", [id]);
-  return rows[0];
+  const created = rows[0];
+  await runBoardRelayHooks({ boardId, event: "create", record: created });
+  return created;
 }
 
 export async function updateRecord(id: string, data: RecordData): Promise<RecordItem> {
@@ -62,7 +65,16 @@ export async function updateRecord(id: string, data: RecordData): Promise<Record
   );
 
   const rows = await db.select<RecordItem[]>("SELECT * FROM records WHERE id = $1", [id]);
-  return rows[0];
+  const updated = rows[0];
+  if (existing && updated) {
+    await runBoardRelayHooks({
+      boardId: existing.board_id,
+      event: "update",
+      record: updated,
+      beforeRecord: existing,
+    });
+  }
+  return updated;
 }
 
 export async function deleteRecord(id: string): Promise<void> {

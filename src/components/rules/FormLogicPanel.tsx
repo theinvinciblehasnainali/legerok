@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Pencil, Plus, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { Pencil, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   CardContent,
@@ -33,6 +33,7 @@ import type { FormLogicConfig, FormLogicRule } from "@/lib/rules/types";
 import { ConditionBuilder } from "./ConditionBuilder";
 import { MatchPreview } from "./MatchPreview";
 import type { RulePanelProps } from "./kinds";
+import { useDraftDirty } from "./useDraftDirty";
 
 interface Draft {
   id: string | null;
@@ -52,14 +53,17 @@ export function FormLogicPanel({
   fields,
   records,
   rules,
-  onClose,
   onChanged,
+  onDirtyChange,
+  requestDiscard,
 }: RulePanelProps) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<FormLogicRule | null>(
     null
   );
+
+  useDraftDirty(draft, onDirtyChange);
 
   const conditionFields = useMemo(
     () => getConditionFields(fields).filter((f) => !f.system),
@@ -214,9 +218,6 @@ export function FormLogicPanel({
               : "Show, hide, or require fields in the record form depending on other fields."}
           </CardDescription>
         </div>
-        <Button variant="ghost" size="icon-sm" onClick={onClose}>
-          <X className="size-4" />
-        </Button>
       </CardHeader>
 
       {draft ? (
@@ -300,7 +301,11 @@ export function FormLogicPanel({
             <Button
               type="button"
               variant="outline"
-              onClick={() => setDraft(null)}
+              onClick={() =>
+                requestDiscard
+                  ? requestDiscard(() => setDraft(null))
+                  : setDraft(null)
+              }
               disabled={saving}
             >
               Back
@@ -368,12 +373,12 @@ export function FormLogicPanel({
                         <Pencil className="size-3.5" />
                       </Button>
                       <Button
-                        variant="ghost"
+                        variant="destructive"
                         size="icon-xs"
                         title="Delete rule"
                         onClick={() => setConfirmDelete(rule)}
                       >
-                        <Trash2 className="size-3.5 text-destructive" />
+                        <Trash2 className="size-3.5" />
                       </Button>
                     </div>
                   </li>

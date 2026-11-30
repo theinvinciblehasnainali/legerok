@@ -208,12 +208,12 @@ export function FieldManagerModal({
                       </Button>
                       <Button
                         type="button"
-                        variant="ghost"
+                        variant="destructive"
                         size="icon-xs"
                         onClick={() => setConfirmDelete(field)}
                         title="Delete field"
                       >
-                        <Trash2 className="size-3.5 text-destructive" />
+                        <Trash2 className="size-3.5" />
                       </Button>
                     </div>
                   </div>

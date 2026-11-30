@@ -275,14 +275,14 @@ export function CampaignsView({
                     </p>
                   </div>
                   <Button
-                    variant="ghost"
+                    variant="destructive"
                     size="icon-xs"
                     onClick={(e) => {
                       e.stopPropagation();
                       setConfirmDelete(camp);
                     }}
                   >
-                    <Trash2 className="size-3.5 text-destructive" />
+                    <Trash2 className="size-3.5" />
                   </Button>
                 </CardContent>
               </Card>
@@ -364,7 +364,7 @@ export function CampaignsView({
                             </p>
                           </div>
                           <Button
-                            variant="ghost"
+                            variant="destructive"
                             size="icon-xs"
                             onClick={async () => {
                               await deleteSequenceStep(step.id);
@@ -374,7 +374,7 @@ export function CampaignsView({
                               setSteps(updated);
                             }}
                           >
-                            <Trash2 className="size-3.5 text-destructive" />
+                            <Trash2 className="size-3.5" />
                           </Button>
                         </div>
                       ))}

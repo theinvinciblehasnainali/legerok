@@ -6,6 +6,7 @@ import { DuplicatePanel } from "./DuplicatePanel";
 import { FormatPanel } from "./FormatPanel";
 import { FormLogicPanel } from "./FormLogicPanel";
 import { LifecyclePanel } from "./LifecyclePanel";
+import { RelayHookPanel } from "./RelayHookPanel";
 import { ReminderPanel } from "./ReminderPanel";
 import { ValidationPanel } from "./ValidationPanel";
 
@@ -18,6 +19,8 @@ export interface RulePanelProps {
   rules: AnyRule[];
   onClose: () => void;
   onChanged: () => Promise<void>;
+  onDirtyChange?: (dirty: boolean) => void;
+  requestDiscard?: (onConfirm: () => void) => void;
 }
 
 export interface RuleKindDef {
@@ -42,4 +45,5 @@ export const RULE_KINDS: RuleKindDef[] = [
   { kind: "duplicate", label: "Duplicates", Panel: DuplicatePanel },
   { kind: "automation", label: "Automations", Panel: AutomationPanel },
   { kind: "lifecycle", label: "Lifecycle", Panel: LifecyclePanel },
+  { kind: "relay_hook", label: "Relay hooks", Panel: RelayHookPanel },
 ];

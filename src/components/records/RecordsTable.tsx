@@ -236,12 +236,12 @@ export function RecordsTable({
                         </Button>
                       )}
                       <Button
-                        variant="ghost"
+                        variant="destructive"
                         size="icon-xs"
                         onClick={() => onDelete(record)}
                         title="Delete record"
                       >
-                        <Trash2 className="size-3.5 text-destructive" />
+                        <Trash2 className="size-3.5" />
                       </Button>
                     </div>
                   </td>

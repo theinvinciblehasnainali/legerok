@@ -54,6 +54,7 @@ import type {
 import { ConditionBuilder } from "./ConditionBuilder";
 import { MatchPreview } from "./MatchPreview";
 import type { RulePanelProps } from "./kinds";
+import { useDraftDirty } from "./useDraftDirty";
 
 interface Draft {
   id: string | null;
@@ -232,14 +233,17 @@ export function AutomationPanel({
   fields,
   records,
   rules,
-  onClose,
   onChanged,
+  onDirtyChange,
+  requestDiscard,
 }: RulePanelProps) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<AutomationRule | null>(
     null
   );
+
+  useDraftDirty(draft, onDirtyChange);
 
   const conditionFields = useMemo(
     () => getConditionFields(fields).filter((f) => !f.system),
@@ -441,9 +445,6 @@ export function AutomationPanel({
               : "Automatically update fields, increment counters, or notify you when records are created or updated."}
           </CardDescription>
         </div>
-        <Button variant="ghost" size="icon-sm" onClick={onClose}>
-          <X className="size-4" />
-        </Button>
       </CardHeader>
 
       {draft ? (
@@ -772,7 +773,11 @@ export function AutomationPanel({
             <Button
               type="button"
               variant="outline"
-              onClick={() => setDraft(null)}
+              onClick={() =>
+                requestDiscard
+                  ? requestDiscard(() => setDraft(null))
+                  : setDraft(null)
+              }
               disabled={saving}
             >
               Back
@@ -873,12 +878,12 @@ export function AutomationPanel({
                           <Pencil className="size-3.5" />
                         </Button>
                         <Button
-                          variant="ghost"
+                          variant="destructive"
                           size="icon-xs"
                           title="Delete automation"
                           onClick={() => setConfirmDelete(rule)}
                         >
-                          <Trash2 className="size-3.5 text-destructive" />
+                          <Trash2 className="size-3.5" />
                         </Button>
                       </div>
                     </li>

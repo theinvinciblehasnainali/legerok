@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { BellRing, Pencil, Plus, Trash2, X } from "lucide-react";
+import { BellRing, Pencil, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   CardContent,
@@ -42,6 +42,7 @@ import type {
 import { ConditionBuilder, newCondition } from "./ConditionBuilder";
 import { MatchPreview } from "./MatchPreview";
 import type { RulePanelProps } from "./kinds";
+import { useDraftDirty } from "./useDraftDirty";
 
 interface Draft {
   id: string | null;
@@ -57,12 +58,15 @@ export function ReminderPanel({
   fields,
   records,
   rules,
-  onClose,
   onChanged,
+  onDirtyChange,
+  requestDiscard,
 }: RulePanelProps) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<ReminderRule | null>(null);
+
+  useDraftDirty(draft, onDirtyChange);
 
   const conditionFields = useMemo(() => getConditionFields(fields), [fields]);
   const fieldMap = useMemo(() => buildFieldMap(fields), [fields]);
@@ -246,9 +250,6 @@ export function ReminderPanel({
               : "Highlight records and get notified when something needs attention."}
           </CardDescription>
         </div>
-        <Button variant="ghost" size="icon-sm" onClick={onClose}>
-          <X className="size-4" />
-        </Button>
       </CardHeader>
 
       {draft ? (
@@ -373,7 +374,11 @@ export function ReminderPanel({
             <Button
               type="button"
               variant="outline"
-              onClick={() => setDraft(null)}
+              onClick={() =>
+                requestDiscard
+                  ? requestDiscard(() => setDraft(null))
+                  : setDraft(null)
+              }
               disabled={saving}
             >
               Back
@@ -454,12 +459,12 @@ export function ReminderPanel({
                         <Pencil className="size-3.5" />
                       </Button>
                       <Button
-                        variant="ghost"
+                        variant="destructive"
                         size="icon-xs"
                         title="Delete reminder"
                         onClick={() => setConfirmDelete(rule)}
                       >
-                        <Trash2 className="size-3.5 text-destructive" />
+                        <Trash2 className="size-3.5" />
                       </Button>
                     </div>
                   </li>

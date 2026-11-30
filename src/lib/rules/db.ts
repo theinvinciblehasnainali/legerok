@@ -15,6 +15,8 @@ import type {
   FormLogicRule,
   LifecycleConfig,
   LifecycleRule,
+  RelayHookConfig,
+  RelayHookRule,
   ReminderConfig,
   ReminderRule,
   RuleKind,
@@ -146,6 +148,30 @@ export function defaultLifecycleConfig(): LifecycleConfig {
     action: "archive",
     when: { ...EMPTY_GROUP },
     notifyOnArchive: true,
+  };
+}
+
+export function defaultRelayHookConfig(): RelayHookConfig {
+  return {
+    campaignId: null,
+    action: "enqueue",
+    when: { ...EMPTY_GROUP },
+    notifyOnRun: true,
+  };
+}
+
+function parseRelayHookConfig(json: string): RelayHookConfig {
+  let raw: Partial<RelayHookConfig> = {};
+  try {
+    raw = JSON.parse(json) as Partial<RelayHookConfig>;
+  } catch {
+    // fall through
+  }
+  return {
+    campaignId: raw.campaignId ?? null,
+    action: raw.action === "stop" ? "stop" : "enqueue",
+    when: normalizeGroup(raw.when),
+    notifyOnRun: raw.notifyOnRun !== false,
   };
 }
 
@@ -312,6 +338,20 @@ function rowToRule(row: RuleRow): AnyRule | null {
       enabled: row.enabled === 1,
       position: row.position,
       config: parseLifecycleConfig(row.config),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+    return rule;
+  }
+  if (row.kind === "relay_hook") {
+    const rule: RelayHookRule = {
+      id: row.id,
+      boardId: row.board_id,
+      kind: "relay_hook",
+      name: row.name,
+      enabled: row.enabled === 1,
+      position: row.position,
+      config: parseRelayHookConfig(row.config),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -536,6 +576,20 @@ export async function updateLifecycleRule(
   await updateRuleRow(id, input);
   const db = await getDb();
   await db.execute("DELETE FROM rule_alert_state WHERE rule_id = $1", [id]);
+}
+
+export async function createRelayHookRule(
+  boardId: string,
+  input: { name: string; enabled?: boolean; config: RelayHookConfig }
+): Promise<void> {
+  await insertRule("relay_hook", boardId, input);
+}
+
+export async function updateRelayHookRule(
+  id: string,
+  input: { name: string; enabled: boolean; config: RelayHookConfig }
+): Promise<void> {
+  await updateRuleRow(id, input);
 }
 
 /** Persist a new order for rules (first id = highest priority). */

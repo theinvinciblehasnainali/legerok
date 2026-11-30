@@ -140,7 +140,7 @@ export function InboxView({ mailbox }: InboxViewProps) {
                     )}
                   </div>
                   <Button
-                    variant="ghost"
+                    variant="destructive"
                     size="icon-xs"
                     onClick={(e) => {
                       e.stopPropagation();
@@ -148,7 +148,7 @@ export function InboxView({ mailbox }: InboxViewProps) {
                     }}
                     title="Delete from server"
                   >
-                    <Trash2 className="size-3.5 text-destructive" />
+                    <Trash2 className="size-3.5" />
                   </Button>
                 </CardContent>
               </Card>
@@ -215,12 +215,12 @@ export function InboxView({ mailbox }: InboxViewProps) {
                   </Button>
                 )}
                 <Button
-                  variant="ghost"
+                  variant="destructive"
                   size="icon-sm"
                   onClick={() => setConfirmDeleteUid(openMessage.uid)}
                   title="Delete message"
                 >
-                  <Trash2 className="size-4 text-destructive" />
+                  <Trash2 className="size-4" />
                 </Button>
                 <Button
                   variant="ghost"

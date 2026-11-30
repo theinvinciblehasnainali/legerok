@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Archive, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Archive, Pencil, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   CardContent,
@@ -32,6 +32,7 @@ import type { AnyRule, LifecycleConfig, LifecycleRule } from "@/lib/rules/types"
 import { ConditionBuilder } from "./ConditionBuilder";
 import { MatchPreview } from "./MatchPreview";
 import type { RulePanelProps } from "./kinds";
+import { useDraftDirty } from "./useDraftDirty";
 
 export function isLifecycle(rule: AnyRule): rule is LifecycleRule {
   return rule.kind === "lifecycle";
@@ -49,14 +50,17 @@ export function LifecyclePanel({
   fields,
   records,
   rules,
-  onClose,
   onChanged,
+  onDirtyChange,
+  requestDiscard,
 }: RulePanelProps) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<LifecycleRule | null>(
     null
   );
+
+  useDraftDirty(draft, onDirtyChange);
 
   const conditionFields = useMemo(() => getConditionFields(fields), [fields]);
   const fieldMap = useMemo(() => buildFieldMap(fields), [fields]);
@@ -199,9 +203,6 @@ export function LifecyclePanel({
               : "Automatically archive or flag aging records on a timer."}
           </CardDescription>
         </div>
-        <Button variant="ghost" size="icon-sm" onClick={onClose}>
-          <X className="size-4" />
-        </Button>
       </CardHeader>
 
       {draft ? (
@@ -287,7 +288,11 @@ export function LifecyclePanel({
             <Button
               type="button"
               variant="outline"
-              onClick={() => setDraft(null)}
+              onClick={() =>
+                requestDiscard
+                  ? requestDiscard(() => setDraft(null))
+                  : setDraft(null)
+              }
               disabled={saving}
             >
               Back
@@ -356,12 +361,12 @@ export function LifecyclePanel({
                         <Pencil className="size-3.5" />
                       </Button>
                       <Button
-                        variant="ghost"
+                        variant="destructive"
                         size="icon-xs"
                         title="Delete rule"
                         onClick={() => setConfirmDelete(rule)}
                       >
-                        <Trash2 className="size-3.5 text-destructive" />
+                        <Trash2 className="size-3.5" />
                       </Button>
                     </div>
                   </li>

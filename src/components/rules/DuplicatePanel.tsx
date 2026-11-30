@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { CopyCheck, Pencil, Plus, Trash2, X } from "lucide-react";
+import { CopyCheck, Pencil, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   CardContent,
@@ -23,6 +23,7 @@ import {
 import { isDuplicate } from "@/lib/rules/formRules";
 import type { DuplicateConfig, DuplicateRule } from "@/lib/rules/types";
 import type { RulePanelProps } from "./kinds";
+import { useDraftDirty } from "./useDraftDirty";
 
 interface Draft {
   id: string | null;
@@ -35,14 +36,17 @@ export function DuplicatePanel({
   boardId,
   fields,
   rules,
-  onClose,
   onChanged,
+  onDirtyChange,
+  requestDiscard,
 }: RulePanelProps) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<DuplicateRule | null>(
     null
   );
+
+  useDraftDirty(draft, onDirtyChange);
 
   const fieldsByKey = useMemo(
     () => new Map(fields.map((f) => [f.key, f])),
@@ -162,9 +166,6 @@ export function DuplicatePanel({
               : "Warn or block when a record shares values with an existing record."}
           </CardDescription>
         </div>
-        <Button variant="ghost" size="icon-sm" onClick={onClose}>
-          <X className="size-4" />
-        </Button>
       </CardHeader>
 
       {draft ? (
@@ -263,7 +264,11 @@ export function DuplicatePanel({
             <Button
               type="button"
               variant="outline"
-              onClick={() => setDraft(null)}
+              onClick={() =>
+                requestDiscard
+                  ? requestDiscard(() => setDraft(null))
+                  : setDraft(null)
+              }
               disabled={saving}
             >
               Back
@@ -343,12 +348,12 @@ export function DuplicatePanel({
                         <Pencil className="size-3.5" />
                       </Button>
                       <Button
-                        variant="ghost"
+                        variant="destructive"
                         size="icon-xs"
                         title="Delete rule"
                         onClick={() => setConfirmDelete(rule)}
                       >
-                        <Trash2 className="size-3.5 text-destructive" />
+                        <Trash2 className="size-3.5" />
                       </Button>
                     </div>
                   </li>

@@ -16,7 +16,8 @@ export type RuleKind =
   | "automation"
   | "defaults"
   | "duplicate"
-  | "lifecycle";
+  | "lifecycle"
+  | "relay_hook";
 
 export interface RuleBase<K extends RuleKind, C> {
   id: string;
@@ -246,6 +247,17 @@ export interface LifecycleConfig {
 
 export type LifecycleRule = RuleBase<"lifecycle", LifecycleConfig>;
 
+/* ----------------------------- Relay hooks --------------------------- */
+
+export interface RelayHookConfig {
+  campaignId: string | null;
+  action: "enqueue" | "stop";
+  when: ConditionGroup;
+  notifyOnRun?: boolean;
+}
+
+export type RelayHookRule = RuleBase<"relay_hook", RelayHookConfig>;
+
 export type AnyRule =
   | ReminderRule
   | FormatRule
@@ -254,4 +266,5 @@ export type AnyRule =
   | AutomationRule
   | DefaultsRule
   | DuplicateRule
-  | LifecycleRule;
+  | LifecycleRule
+  | RelayHookRule;

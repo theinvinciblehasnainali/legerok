@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Pencil, Plus, ShieldCheck, Trash2, X } from "lucide-react";
+import { Pencil, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   CardContent,
@@ -33,6 +33,7 @@ import type { ValidationConfig, ValidationRule } from "@/lib/rules/types";
 import { ConditionBuilder } from "./ConditionBuilder";
 import { MatchPreview } from "./MatchPreview";
 import type { RulePanelProps } from "./kinds";
+import { useDraftDirty } from "./useDraftDirty";
 
 interface Draft {
   id: string | null;
@@ -46,14 +47,17 @@ export function ValidationPanel({
   fields,
   records,
   rules,
-  onClose,
   onChanged,
+  onDirtyChange,
+  requestDiscard,
 }: RulePanelProps) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<ValidationRule | null>(
     null
   );
+
+  useDraftDirty(draft, onDirtyChange);
 
   // Validation runs while editing, so "last updated" style fields don't apply.
   const conditionFields = useMemo(
@@ -194,9 +198,6 @@ export function ValidationPanel({
               : "Check records on save and block or warn when conditions are not met."}
           </CardDescription>
         </div>
-        <Button variant="ghost" size="icon-sm" onClick={onClose}>
-          <X className="size-4" />
-        </Button>
       </CardHeader>
 
       {draft ? (
@@ -294,7 +295,11 @@ export function ValidationPanel({
             <Button
               type="button"
               variant="outline"
-              onClick={() => setDraft(null)}
+              onClick={() =>
+                requestDiscard
+                  ? requestDiscard(() => setDraft(null))
+                  : setDraft(null)
+              }
               disabled={saving}
             >
               Back
@@ -386,12 +391,12 @@ export function ValidationPanel({
                           <Pencil className="size-3.5" />
                         </Button>
                         <Button
-                          variant="ghost"
+                          variant="destructive"
                           size="icon-xs"
                           title="Delete rule"
                           onClick={() => setConfirmDelete(rule)}
                         >
-                          <Trash2 className="size-3.5 text-destructive" />
+                          <Trash2 className="size-3.5" />
                         </Button>
                       </div>
                     </li>
