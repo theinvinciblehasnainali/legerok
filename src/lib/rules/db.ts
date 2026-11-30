@@ -2,6 +2,8 @@ import { v4 as uuidv4 } from "uuid";
 import { getDb } from "@/lib/db";
 import type {
   AnyRule,
+  AutomationConfig,
+  AutomationRule,
   ConditionGroup,
   FormatConfig,
   FormatRule,
@@ -91,6 +93,34 @@ export function defaultFormLogicConfig(): FormLogicConfig {
   return { effect: "hide", targetField: null, when: { ...EMPTY_GROUP } };
 }
 
+export function defaultAutomationConfig(): AutomationConfig {
+  return {
+    trigger: "on_create_or_update",
+    timing: "when_became_true",
+    when: { ...EMPTY_GROUP },
+    actions: [],
+  };
+}
+
+function parseAutomationConfig(json: string): AutomationConfig {
+  let raw: Partial<AutomationConfig> = {};
+  try {
+    raw = JSON.parse(json) as Partial<AutomationConfig>;
+  } catch {
+    // fall through to defaults
+  }
+  const base = defaultAutomationConfig();
+  return {
+    trigger:
+      raw.trigger === "on_create" || raw.trigger === "on_update"
+        ? raw.trigger
+        : base.trigger,
+    timing: raw.timing === "when_matched" ? "when_matched" : base.timing,
+    when: normalizeGroup(raw.when),
+    actions: Array.isArray(raw.actions) ? raw.actions : [],
+  };
+}
+
 function parseFormLogicConfig(json: string): FormLogicConfig {
   let raw: Partial<FormLogicConfig> = {};
   try {
@@ -156,6 +186,20 @@ function rowToRule(row: RuleRow): AnyRule | null {
       enabled: row.enabled === 1,
       position: row.position,
       config: parseFormLogicConfig(row.config),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+    return rule;
+  }
+  if (row.kind === "automation") {
+    const rule: AutomationRule = {
+      id: row.id,
+      boardId: row.board_id,
+      kind: "automation",
+      name: row.name,
+      enabled: row.enabled === 1,
+      position: row.position,
+      config: parseAutomationConfig(row.config),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -320,6 +364,20 @@ export async function createFormLogicRule(
 export async function updateFormLogicRule(
   id: string,
   input: { name: string; enabled: boolean; config: FormLogicConfig }
+): Promise<void> {
+  await updateRuleRow(id, input);
+}
+
+export async function createAutomationRule(
+  boardId: string,
+  input: { name: string; enabled?: boolean; config: AutomationConfig }
+): Promise<void> {
+  await insertRule("automation", boardId, input);
+}
+
+export async function updateAutomationRule(
+  id: string,
+  input: { name: string; enabled: boolean; config: AutomationConfig }
 ): Promise<void> {
   await updateRuleRow(id, input);
 }

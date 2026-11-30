@@ -220,7 +220,7 @@ export function FormatPanel({
           <CardDescription>
             {draft
               ? "Color rows or cells automatically. No alerts are sent."
-              : "Color rows or cells based on their values, such as graying out finished records."}
+              : "Color rows or cells automatically based on their field values."}
           </CardDescription>
         </div>
         <Button variant="ghost" size="icon-sm" onClick={onClose}>
@@ -236,7 +236,7 @@ export function FormatPanel({
               <Input
                 id="format-name"
                 disableHistory
-                placeholder="e.g. Finished records"
+                placeholder="e.g. Completed items"
                 value={draft.name}
                 onChange={(e) => setDraft({ ...draft, name: e.target.value })}
                 autoFocus
@@ -345,8 +345,8 @@ export function FormatPanel({
             <div className="py-6 text-center space-y-1">
               <p className="font-medium">No formatting rules yet</p>
               <p className="text-sm text-muted-foreground max-w-md mx-auto">
-                Color rows or cells automatically, for example gray for
-                finished records or green for a great fit.
+                Color rows or cells automatically when a record matches your
+                conditions.
               </p>
             </div>
           ) : (

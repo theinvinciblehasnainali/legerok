@@ -398,7 +398,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
           <CardContent className="py-12 text-center space-y-3">
             <p className="font-medium">This board has no fields yet</p>
             <p className="text-sm text-muted-foreground max-w-md mx-auto">
-              Fields are the columns of your board (such as Name, Email, Status, or Follow-up Date). Add your first field to start entering records.
+              Fields are the columns of your board (such as Name, Status, Date, or Notes). Add your first field to start entering records.
             </p>
             <Button onClick={() => setFieldModalOpen(true)}>
               <Plus className="size-4" />

@@ -67,7 +67,7 @@ export function CreateBoardModal({
               <Label htmlFor="new-board-name">Board name</Label>
               <Input
                 id="new-board-name"
-                placeholder="e.g. Cold Outreach, Station Records"
+                placeholder="e.g. Contacts, Tasks, Inventory"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 disabled={creating}

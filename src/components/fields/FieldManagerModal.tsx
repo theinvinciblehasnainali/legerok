@@ -244,7 +244,7 @@ export function FieldManagerModal({
               <Label htmlFor="field-name">Field name</Label>
               <Input
                 id="field-name"
-                placeholder="e.g. Company, Status, Follow-up Date"
+                placeholder="e.g. Title, Category, Due Date"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 disabled={saving}
@@ -270,7 +270,7 @@ export function FieldManagerModal({
                 <textarea
                   id="field-choices"
                   rows={4}
-                  placeholder={"New\nContacted\nReplied\nClosed"}
+                  placeholder={"Option 1\nOption 2\nOption 3"}
                   value={choicesText}
                   onChange={(e) => setChoicesText(e.target.value)}
                   disabled={saving}

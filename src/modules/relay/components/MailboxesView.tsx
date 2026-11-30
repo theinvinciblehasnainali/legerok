@@ -514,7 +514,7 @@ export function MailboxesView({
                   <Label htmlFor="mb-name">Display Label</Label>
                   <Input
                     id="mb-name"
-                    placeholder="e.g. Work Outreach"
+                    placeholder="e.g. Work Email"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                   />

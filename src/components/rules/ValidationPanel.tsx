@@ -191,7 +191,7 @@ export function ValidationPanel({
           <CardDescription>
             {draft
               ? "Checked every time a record is saved from the form."
-              : "Catch mistakes when records are saved, such as a follow-up dated before first contact."}
+              : "Check records on save and block or warn when conditions are not met."}
           </CardDescription>
         </div>
         <Button variant="ghost" size="icon-sm" onClick={onClose}>
@@ -207,7 +207,7 @@ export function ValidationPanel({
               <Input
                 id="validation-name"
                 disableHistory
-                placeholder="e.g. Follow-up before first contact"
+                placeholder="e.g. End date before start date"
                 value={draft.name}
                 onChange={(e) => setDraft({ ...draft, name: e.target.value })}
                 autoFocus
@@ -263,7 +263,7 @@ export function ValidationPanel({
               <Input
                 id="validation-message"
                 disableHistory
-                placeholder="e.g. Follow-up can't be before the first contact date."
+                placeholder="e.g. End date cannot be earlier than start date."
                 value={draft.config.message}
                 onChange={(e) => patchConfig({ message: e.target.value })}
               />

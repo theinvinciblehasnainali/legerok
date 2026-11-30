@@ -227,7 +227,7 @@ export function FormLogicPanel({
               <Input
                 id="formlogic-name"
                 disableHistory
-                placeholder="e.g. Reason required when failed"
+                placeholder="e.g. Require notes when closed"
                 value={draft.name}
                 onChange={(e) => setDraft({ ...draft, name: e.target.value })}
                 autoFocus
@@ -316,8 +316,8 @@ export function FormLogicPanel({
             <div className="py-6 text-center space-y-1">
               <p className="font-medium">No form rules yet</p>
               <p className="text-sm text-muted-foreground max-w-md mx-auto">
-                For example, only show a "Reason" field when Status is Failure,
-                or make it required.
+                Dynamically show, hide, or require fields while filling out a
+                record.
               </p>
             </div>
           ) : (

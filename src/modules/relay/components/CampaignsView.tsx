@@ -420,7 +420,7 @@ export function CampaignsView({
                     <Label htmlFor="camp-name">Campaign Name</Label>
                     <Input
                       id="camp-name"
-                      placeholder="e.g. Agency Outreach Q4"
+                      placeholder="e.g. Welcome Sequence"
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                       autoFocus

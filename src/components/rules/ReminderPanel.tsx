@@ -260,7 +260,7 @@ export function ReminderPanel({
                 <Input
                   id="reminder-name"
                   disableHistory
-                  placeholder="e.g. Needs follow-up"
+                  placeholder="e.g. Stale records"
                   value={draft.name}
                   onChange={(e) => setDraft({ ...draft, name: e.target.value })}
                   autoFocus
@@ -337,7 +337,7 @@ export function ReminderPanel({
                 </p>
                 <p className="text-xs text-muted-foreground">
                   If any of these become true, the reminder is silenced for that
-                  record, e.g. Status becomes Success or Failure.
+                  record (e.g. when Status becomes Done).
                 </p>
               </div>
               <ConditionBuilder
@@ -389,8 +389,8 @@ export function ReminderPanel({
             <div className="py-6 text-center space-y-1">
               <p className="font-medium">No reminders yet</p>
               <p className="text-sm text-muted-foreground max-w-md mx-auto">
-                Reminders flag records that need attention, such as a follow-up
-                that is overdue, and notify you once.
+                Reminders flag records that match your conditions and notify
+                you once until they are resolved.
               </p>
             </div>
           ) : (

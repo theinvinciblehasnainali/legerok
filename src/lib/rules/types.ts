@@ -8,7 +8,12 @@ import type { FieldType } from "@/types";
  * add a new member to `RuleKind`, a config interface, and an entry in
  * `AnyRule`. Storage (`board_rules`) and the condition engine are shared.
  */
-export type RuleKind = "reminder" | "format" | "validation" | "form_logic";
+export type RuleKind =
+  | "reminder"
+  | "format"
+  | "validation"
+  | "form_logic"
+  | "automation";
 
 export interface RuleBase<K extends RuleKind, C> {
   id: string;
@@ -157,4 +162,55 @@ export interface FormLogicConfig {
 
 export type FormLogicRule = RuleBase<"form_logic", FormLogicConfig>;
 
-export type AnyRule = ReminderRule | FormatRule | ValidationRule | FormLogicRule;
+/* ----------------------------- Automations --------------------------- */
+
+export type AutomationTrigger =
+  | "on_create"
+  | "on_update"
+  | "on_create_or_update";
+
+export type AutomationTiming = "when_became_true" | "when_matched";
+
+export type AutomationAction =
+  | {
+      id: string;
+      type: "set_field";
+      field: string;
+      value: string | boolean | string[];
+      /** For date/datetime fields: set to current date/time when the rule runs. */
+      useToday?: boolean;
+    }
+  | {
+      id: string;
+      type: "clear_field";
+      field: string;
+    }
+  | {
+      id: string;
+      type: "increment_number";
+      field: string;
+      amount: number;
+    }
+  | {
+      id: string;
+      type: "notify";
+      notificationType: "info" | "success" | "warning";
+      title: string;
+      message: string;
+    };
+
+export interface AutomationConfig {
+  trigger: AutomationTrigger;
+  timing: AutomationTiming;
+  when: ConditionGroup;
+  actions: AutomationAction[];
+}
+
+export type AutomationRule = RuleBase<"automation", AutomationConfig>;
+
+export type AnyRule =
+  | ReminderRule
+  | FormatRule
+  | ValidationRule
+  | FormLogicRule
+  | AutomationRule;

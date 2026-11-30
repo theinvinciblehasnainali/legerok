@@ -1,4 +1,5 @@
 import { getDb } from "./db";
+import { runBoardAutomations } from "./rules/automations";
 import type { RecordData, RecordItem } from "@/types";
 import { v4 as uuidv4 } from "uuid";
 
@@ -20,13 +21,18 @@ export async function getRecords(boardId: string): Promise<RecordItem[]> {
 
 export async function createRecord(boardId: string, data: RecordData): Promise<RecordItem> {
   const db = await getDb();
+  const finalData = await runBoardAutomations({
+    boardId,
+    event: "create",
+    afterData: data,
+  });
   const now = new Date().toISOString();
   const id = uuidv4();
 
   await db.execute(
     `INSERT INTO records (id, board_id, data, created_at, updated_at)
      VALUES ($1, $2, $3, $4, $5)`,
-    [id, boardId, JSON.stringify(data), now, now]
+    [id, boardId, JSON.stringify(finalData), now, now]
   );
 
   const rows = await db.select<RecordItem[]>("SELECT * FROM records WHERE id = $1", [id]);
@@ -35,11 +41,24 @@ export async function createRecord(boardId: string, data: RecordData): Promise<R
 
 export async function updateRecord(id: string, data: RecordData): Promise<RecordItem> {
   const db = await getDb();
+  const existingRows = await db.select<RecordItem[]>(
+    "SELECT * FROM records WHERE id = $1",
+    [id]
+  );
+  const existing = existingRows[0];
+  const finalData = existing
+    ? await runBoardAutomations({
+        boardId: existing.board_id,
+        event: "update",
+        beforeRecord: existing,
+        afterData: data,
+      })
+    : data;
   const now = new Date().toISOString();
 
   await db.execute(
     `UPDATE records SET data = $1, updated_at = $2 WHERE id = $3`,
-    [JSON.stringify(data), now, id]
+    [JSON.stringify(finalData), now, id]
   );
 
   const rows = await db.select<RecordItem[]>("SELECT * FROM records WHERE id = $1", [id]);
