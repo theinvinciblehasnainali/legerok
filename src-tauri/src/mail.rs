@@ -1,4 +1,4 @@
-use lettre::transport::smtp::authentication::Credentials;
+use lettre::transport::smtp::authentication::{Credentials, Mechanism};
 use lettre::{Message, SmtpTransport, Transport};
 use mailparse::{parse_mail, MailHeaderMap, ParsedMail};
 use native_tls::TlsConnector;
@@ -14,6 +14,24 @@ pub struct MailboxConfig {
     pub imap_port: u16,
     pub username: String,
     pub password: String,
+    pub auth_type: Option<String>, // "password" | "oauth2"
+    pub access_token: Option<String>,
+}
+
+struct XOAuth2Authenticator {
+    user: String,
+    access_token: String,
+}
+
+impl imap::Authenticator for XOAuth2Authenticator {
+    type Response = String;
+
+    fn process(&self, _data: &[u8]) -> Self::Response {
+        format!(
+            "user={}\x01auth=Bearer {}\x01\x01",
+            self.user, self.access_token
+        )
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -47,7 +65,7 @@ fn extract_bodies(parsed: &ParsedMail, text_out: &mut String, html_out: &mut Str
 }
 
 fn build_smtp_transport(config: &MailboxConfig) -> Result<SmtpTransport, String> {
-    let creds = Credentials::new(config.username.clone(), config.password.clone());
+    let is_oauth = config.auth_type.as_deref() == Some("oauth2");
     let builder = if config.smtp_security == "starttls" {
         SmtpTransport::starttls_relay(&config.smtp_host)
             .map_err(|e| format!("SMTP STARTTLS error: {}", e))?
@@ -56,7 +74,21 @@ fn build_smtp_transport(config: &MailboxConfig) -> Result<SmtpTransport, String>
             .map_err(|e| format!("SMTP TLS error: {}", e))?
     };
 
-    Ok(builder.port(config.smtp_port).credentials(creds).build())
+    if is_oauth {
+        let token = config
+            .access_token
+            .clone()
+            .ok_or_else(|| "Missing OAuth2 access token.".to_string())?;
+        let creds = Credentials::new(config.username.clone(), token);
+        Ok(builder
+            .port(config.smtp_port)
+            .credentials(creds)
+            .authentication(vec![Mechanism::Xoauth2])
+            .build())
+    } else {
+        let creds = Credentials::new(config.username.clone(), config.password.clone());
+        Ok(builder.port(config.smtp_port).credentials(creds).build())
+    }
 }
 
 fn connect_imap(
@@ -73,11 +105,25 @@ fn connect_imap(
     )
     .map_err(|e| format!("IMAP connect failed: {}", e))?;
 
-    let session = client
-        .login(&config.username, &config.password)
-        .map_err(|(e, _)| format!("IMAP login failed: {}", e))?;
-
-    Ok(session)
+    if config.auth_type.as_deref() == Some("oauth2") {
+        let token = config
+            .access_token
+            .clone()
+            .ok_or_else(|| "Missing OAuth2 access token.".to_string())?;
+        let auth = XOAuth2Authenticator {
+            user: config.username.clone(),
+            access_token: token,
+        };
+        let session = client
+            .authenticate("XOAUTH2", &auth)
+            .map_err(|(e, _)| format!("IMAP XOAUTH2 login failed: {}", e))?;
+        Ok(session)
+    } else {
+        let session = client
+            .login(&config.username, &config.password)
+            .map_err(|(e, _)| format!("IMAP login failed: {}", e))?;
+        Ok(session)
+    }
 }
 
 #[tauri::command]

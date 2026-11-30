@@ -9,6 +9,14 @@ export type MailboxProvider =
   | "custom";
 
 export type SmtpSecurity = "tls" | "starttls";
+export type MailboxAuthType = "password" | "oauth2";
+
+export interface OAuthTokenResult {
+  access_token: string;
+  refresh_token: string | null;
+  expires_in: number;
+  email: string | null;
+}
 
 export interface RelayMailbox {
   id: string;
@@ -22,6 +30,11 @@ export interface RelayMailbox {
   imap_port: number;
   username: string;
   password: string;
+  auth_type: MailboxAuthType;
+  oauth_client_id: string | null;
+  access_token: string | null;
+  refresh_token: string | null;
+  token_expires_at: string | null;
   daily_limit: number;
   created_at: string;
   updated_at: string;

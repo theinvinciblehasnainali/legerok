@@ -1,6 +1,7 @@
 use tauri_plugin_sql::{Migration, MigrationKind};
 
 mod mail;
+mod oauth;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -158,6 +159,18 @@ pub fn run() {
             "#,
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 5,
+            description: "add_oauth_columns_to_relay_mailboxes",
+            sql: r#"
+                ALTER TABLE relay_mailboxes ADD COLUMN auth_type TEXT NOT NULL DEFAULT 'password';
+                ALTER TABLE relay_mailboxes ADD COLUMN oauth_client_id TEXT;
+                ALTER TABLE relay_mailboxes ADD COLUMN access_token TEXT;
+                ALTER TABLE relay_mailboxes ADD COLUMN refresh_token TEXT;
+                ALTER TABLE relay_mailboxes ADD COLUMN token_expires_at TEXT;
+            "#,
+            kind: MigrationKind::Up,
+        },
     ];
 
     tauri::Builder::default()
@@ -172,6 +185,9 @@ pub fn run() {
             mail::send_smtp_email,
             mail::fetch_imap_inbox,
             mail::delete_imap_message,
+            oauth::start_microsoft_oauth,
+            oauth::cancel_microsoft_oauth,
+            oauth::refresh_microsoft_token,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

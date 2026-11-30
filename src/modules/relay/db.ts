@@ -5,6 +5,7 @@ import type {
   CampaignMode,
   CampaignStatus,
   InboxMessage,
+  OAuthTokenResult,
   QueueStatus,
   RelayCampaign,
   RelayEmailQueueItem,
@@ -12,6 +13,81 @@ import type {
   RelaySequenceStep,
   StoredInboxMessage,
 } from "./types";
+
+// --- OAuth Settings & Helpers ---
+
+export async function getSavedMicrosoftClientId(): Promise<string> {
+  const db = await getDb();
+  const rows = await db.select<{ value: string }[]>(
+    "SELECT value FROM app_settings WHERE key = 'ms_oauth_client_id'"
+  );
+  return rows[0]?.value ?? "";
+}
+
+export async function saveMicrosoftClientId(clientId: string): Promise<void> {
+  const db = await getDb();
+  const now = new Date().toISOString();
+  await db.execute(
+    `INSERT INTO app_settings (key, value, updated_at)
+     VALUES ('ms_oauth_client_id', $1, $2)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+    [clientId.trim(), now]
+  );
+}
+
+export async function startMicrosoftOAuth(
+  clientId: string
+): Promise<OAuthTokenResult> {
+  return await invoke<OAuthTokenResult>("start_microsoft_oauth", {
+    clientId: clientId.trim(),
+  });
+}
+
+export async function cancelMicrosoftOAuth(): Promise<void> {
+  await invoke<void>("cancel_microsoft_oauth");
+}
+
+export async function ensureFreshMailbox(
+  mailbox: RelayMailbox
+): Promise<RelayMailbox> {
+  if (mailbox.auth_type !== "oauth2") return mailbox;
+  if (!mailbox.refresh_token || !mailbox.oauth_client_id) return mailbox;
+
+  const expiresAt = mailbox.token_expires_at
+    ? new Date(mailbox.token_expires_at).getTime()
+    : 0;
+  // Refresh if expiring within 5 minutes
+  if (Date.now() < expiresAt - 5 * 60 * 1000) {
+    return mailbox;
+  }
+
+  const refreshed = await invoke<OAuthTokenResult>("refresh_microsoft_token", {
+    clientId: mailbox.oauth_client_id,
+    refreshToken: mailbox.refresh_token,
+  });
+
+  const nextExpires = new Date(
+    Date.now() + refreshed.expires_in * 1000
+  ).toISOString();
+  const nextRefresh = refreshed.refresh_token ?? mailbox.refresh_token;
+  const now = new Date().toISOString();
+
+  const db = await getDb();
+  await db.execute(
+    `UPDATE relay_mailboxes
+     SET access_token = $1, refresh_token = $2, token_expires_at = $3, updated_at = $4
+     WHERE id = $5`,
+    [refreshed.access_token, nextRefresh, nextExpires, now, mailbox.id]
+  );
+
+  return {
+    ...mailbox,
+    access_token: refreshed.access_token,
+    refresh_token: nextRefresh,
+    token_expires_at: nextExpires,
+    updated_at: now,
+  };
+}
 
 // --- Mailboxes ---
 
@@ -31,8 +107,8 @@ export async function createMailbox(
 
   await db.execute(
     `INSERT INTO relay_mailboxes
-      (id, name, provider, email, smtp_host, smtp_port, smtp_security, imap_host, imap_port, username, password, daily_limit, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+      (id, name, provider, email, smtp_host, smtp_port, smtp_security, imap_host, imap_port, username, password, auth_type, oauth_client_id, access_token, refresh_token, token_expires_at, daily_limit, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
     [
       id,
       input.name,
@@ -45,6 +121,11 @@ export async function createMailbox(
       input.imap_port,
       input.username,
       input.password,
+      input.auth_type,
+      input.oauth_client_id,
+      input.access_token,
+      input.refresh_token,
+      input.token_expires_at,
       input.daily_limit,
       now,
       now,
@@ -63,7 +144,7 @@ export async function deleteMailbox(id: string): Promise<void> {
   await db.execute("DELETE FROM relay_mailboxes WHERE id = $1", [id]);
 }
 
-function toRustConfig(m: Pick<
+type MailboxConnectionFields = Pick<
   RelayMailbox,
   | "email"
   | "smtp_host"
@@ -73,7 +154,11 @@ function toRustConfig(m: Pick<
   | "imap_port"
   | "username"
   | "password"
->) {
+  | "auth_type"
+  | "access_token"
+>;
+
+function toRustConfig(m: MailboxConnectionFields) {
   return {
     email: m.email,
     smtp_host: m.smtp_host,
@@ -83,24 +168,17 @@ function toRustConfig(m: Pick<
     imap_port: m.imap_port,
     username: m.username,
     password: m.password,
+    auth_type: m.auth_type,
+    access_token: m.access_token,
   };
 }
 
 export async function testMailboxConnection(
-  mailbox: Pick<
-    RelayMailbox,
-    | "email"
-    | "smtp_host"
-    | "smtp_port"
-    | "smtp_security"
-    | "imap_host"
-    | "imap_port"
-    | "username"
-    | "password"
-  >
+  mailbox: MailboxConnectionFields | RelayMailbox
 ): Promise<string> {
+  const ready = "id" in mailbox ? await ensureFreshMailbox(mailbox) : mailbox;
   return await invoke<string>("test_mailbox_connection", {
-    config: toRustConfig(mailbox),
+    config: toRustConfig(ready),
   });
 }
 
@@ -110,8 +188,9 @@ export async function sendEmailViaMailbox(
   subject: string,
   body: string
 ): Promise<string> {
+  const ready = await ensureFreshMailbox(mailbox);
   return await invoke<string>("send_smtp_email", {
-    config: toRustConfig(mailbox),
+    config: toRustConfig(ready),
     to,
     subject,
     body,
@@ -132,15 +211,16 @@ export async function syncMailboxInbox(
   mailbox: RelayMailbox,
   limit = 25
 ): Promise<{ addedCount: number; messages: StoredInboxMessage[] }> {
+  const ready = await ensureFreshMailbox(mailbox);
   const db = await getDb();
   const maxRows = await db.select<{ max_uid: number | null }[]>(
     "SELECT MAX(uid) as max_uid FROM relay_inbox_messages WHERE mailbox_id = $1",
-    [mailbox.id]
+    [ready.id]
   );
   const maxUid = maxRows[0]?.max_uid ?? null;
 
   const fetched = await invoke<InboxMessage[]>("fetch_imap_inbox", {
-    config: toRustConfig(mailbox),
+    config: toRustConfig(ready),
     limit,
     sinceUid: maxUid,
   });
@@ -155,7 +235,7 @@ export async function syncMailboxInbox(
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
       [
         uuidv4(),
-        mailbox.id,
+        ready.id,
         msg.uid,
         msg.subject,
         msg.from,
@@ -169,7 +249,7 @@ export async function syncMailboxInbox(
     if (res.rowsAffected > 0) addedCount++;
   }
 
-  const messages = await getStoredInboxMessages(mailbox.id);
+  const messages = await getStoredInboxMessages(ready.id);
   return { addedCount, messages };
 }
 
@@ -177,14 +257,15 @@ export async function deleteMailboxMessage(
   mailbox: RelayMailbox,
   uid: number
 ): Promise<void> {
+  const ready = await ensureFreshMailbox(mailbox);
   await invoke<void>("delete_imap_message", {
-    config: toRustConfig(mailbox),
+    config: toRustConfig(ready),
     uid,
   });
   const db = await getDb();
   await db.execute(
     "DELETE FROM relay_inbox_messages WHERE mailbox_id = $1 AND uid = $2",
-    [mailbox.id, uid]
+    [ready.id, uid]
   );
 }
 

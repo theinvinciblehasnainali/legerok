@@ -6,13 +6,18 @@ import type {
   SmtpSecurity,
 } from "../types";
 import { MAILBOX_PRESETS } from "../presets";
+import { MS_OAUTH_CLIENT_ID } from "../config";
+import { PROVIDER_GUIDES, formatMailboxError } from "../guides";
 import {
+  cancelMicrosoftOAuth,
   createMailbox,
   deleteMailbox,
+  startMicrosoftOAuth,
   testMailboxConnection,
 } from "../db";
 import { InboxView } from "./InboxView";
 import { OutboxView } from "./OutboxView";
+import { ProviderGuideModal } from "./ProviderGuideModal";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -22,6 +27,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
   ArrowLeft,
   ArrowRight,
+  BookOpen,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -52,6 +58,7 @@ export function MailboxesView({
   const [subTab, setSubTab] = useState<MailboxSubTab>("inbox");
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   const [provider, setProvider] = useState<MailboxProvider>("hostinger");
@@ -66,8 +73,20 @@ export function MailboxesView({
   const [password, setPassword] = useState("");
   const [dailyLimit, setDailyLimit] = useState(50);
 
+  // Microsoft OAuth 2.0 state
+  const [oauthSigningIn, setOauthSigningIn] = useState(false);
+  const [oauthAccessToken, setOauthAccessToken] = useState<string | null>(null);
+  const [oauthRefreshToken, setOauthRefreshToken] = useState<string | null>(null);
+  const [oauthExpiresAt, setOauthExpiresAt] = useState<string | null>(null);
+
+  const isOAuthProvider = provider === "outlook";
+
   const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [testResult, setTestResult] = useState<{
+    ok: boolean;
+    msg: string;
+    suggestGuide?: boolean;
+  } | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<RelayMailbox | null>(null);
 
@@ -75,6 +94,7 @@ export function MailboxesView({
     mailboxes.find((m) => m.id === selectedMailboxId) ?? null;
 
   const activePreset = MAILBOX_PRESETS.find((p) => p.id === provider);
+  const activeGuide = PROVIDER_GUIDES[provider] ?? null;
 
   function openAddModal() {
     setTestResult(null);
@@ -83,13 +103,24 @@ export function MailboxesView({
   }
 
   function closeAddModal() {
+    if (oauthSigningIn) {
+      void cancelMicrosoftOAuth();
+      setOauthSigningIn(false);
+    }
     setModalOpen(false);
     setTestResult(null);
   }
 
   function handlePresetChange(nextProvider: MailboxProvider) {
+    if (oauthSigningIn) {
+      void cancelMicrosoftOAuth();
+      setOauthSigningIn(false);
+    }
     setProvider(nextProvider);
     setTestResult(null);
+    setOauthAccessToken(null);
+    setOauthRefreshToken(null);
+    setOauthExpiresAt(null);
     const preset = MAILBOX_PRESETS.find((p) => p.id === nextProvider);
     if (preset && preset.id !== "custom") {
       setSmtpHost(preset.smtp_host);
@@ -103,9 +134,49 @@ export function MailboxesView({
     }
   }
 
+  async function handleMicrosoftSignIn() {
+    if (!MS_OAUTH_CLIENT_ID) {
+      setTestResult({
+        ok: false,
+        msg: "Microsoft OAuth is not configured (missing VITE_MS_OAUTH_CLIENT_ID in .env).",
+      });
+      return;
+    }
+    setOauthSigningIn(true);
+    setTestResult(null);
+    try {
+      const res = await startMicrosoftOAuth(MS_OAUTH_CLIENT_ID);
+      setOauthAccessToken(res.access_token);
+      setOauthRefreshToken(res.refresh_token);
+      setOauthExpiresAt(
+        new Date(Date.now() + res.expires_in * 1000).toISOString()
+      );
+      if (res.email) {
+        setEmail(res.email);
+        if (!name.trim()) setName(res.email);
+      }
+      setTestResult({
+        ok: true,
+        msg: res.email
+          ? `Signed in with Microsoft as ${res.email}.`
+          : "Signed in with Microsoft. Enter your Outlook email if not filled automatically.",
+      });
+    } catch (err) {
+      setTestResult({
+        ok: false,
+        msg: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setOauthSigningIn(false);
+    }
+  }
+
   async function handleTest(mb?: RelayMailbox) {
     setTesting(true);
     setTestResult(null);
+    const activeProvider = mb?.provider ?? provider;
+    const cleanedPassword =
+      activeProvider === "gmail" ? password.replace(/\s+/g, "") : password;
     try {
       const target = mb ?? {
         email: email.trim(),
@@ -115,14 +186,19 @@ export function MailboxesView({
         imap_host: imapHost.trim(),
         imap_port: Number(imapPort),
         username: (username || email).trim(),
-        password,
+        password: isOAuthProvider ? "" : cleanedPassword,
+        auth_type: isOAuthProvider ? ("oauth2" as const) : ("password" as const),
+        access_token: isOAuthProvider ? oauthAccessToken : null,
       };
       const msg = await testMailboxConnection(target);
       setTestResult({ ok: true, msg });
     } catch (err) {
+      const raw = err instanceof Error ? err.message : String(err);
+      const formatted = formatMailboxError(raw, activeProvider);
       setTestResult({
         ok: false,
-        msg: err instanceof Error ? err.message : String(err),
+        msg: formatted.message,
+        suggestGuide: formatted.suggestGuide,
       });
     } finally {
       setTesting(false);
@@ -132,8 +208,11 @@ export function MailboxesView({
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     if (!email.trim() || !smtpHost.trim() || !imapHost.trim()) return;
+    if (isOAuthProvider && !oauthAccessToken) return;
     setSaving(true);
     try {
+      const cleanedPassword =
+        provider === "gmail" ? password.replace(/\s+/g, "") : password;
       await createMailbox({
         name: name.trim() || email.trim(),
         provider,
@@ -144,13 +223,21 @@ export function MailboxesView({
         imap_host: imapHost.trim(),
         imap_port: Number(imapPort),
         username: (username || email).trim(),
-        password,
+        password: isOAuthProvider ? "" : cleanedPassword,
+        auth_type: isOAuthProvider ? "oauth2" : "password",
+        oauth_client_id: isOAuthProvider ? MS_OAUTH_CLIENT_ID : null,
+        access_token: isOAuthProvider ? oauthAccessToken : null,
+        refresh_token: isOAuthProvider ? oauthRefreshToken : null,
+        token_expires_at: isOAuthProvider ? oauthExpiresAt : null,
         daily_limit: Number(dailyLimit) || 50,
       });
       setName("");
       setEmail("");
       setUsername("");
       setPassword("");
+      setOauthAccessToken(null);
+      setOauthRefreshToken(null);
+      setOauthExpiresAt(null);
       setTestResult(null);
       setModalOpen(false);
       await onChanged();
@@ -265,13 +352,24 @@ export function MailboxesView({
 
               {testResult && (
                 <div
-                  className={`text-sm p-3 rounded-xl border ${
+                  className={`text-sm p-3 rounded-xl border space-y-2 ${
                     testResult.ok
                       ? "bg-primary/10 border-primary/30 text-primary"
                       : "bg-destructive/10 border-destructive/30 text-destructive"
                   }`}
                 >
-                  {testResult.msg}
+                  <p>{testResult.msg}</p>
+                  {testResult.suggestGuide && activeGuide && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={() => setGuideOpen(true)}
+                    >
+                      <BookOpen className="size-3.5" />
+                      Open Setup Guide
+                    </Button>
+                  )}
                 </div>
               )}
 
@@ -298,7 +396,13 @@ export function MailboxesView({
           </Card>
         )}
 
-        <ConfirmDialog
+        <ProviderGuideModal
+        open={guideOpen}
+        guide={activeGuide}
+        onClose={() => setGuideOpen(false)}
+      />
+
+      <ConfirmDialog
           open={!!confirmDelete}
           title="Remove mailbox?"
           description={`Remove "${confirmDelete?.email}"? Campaigns using this mailbox will also be removed.`}
@@ -459,28 +563,128 @@ export function MailboxesView({
                 </div>
               </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="mb-email">Email Address</Label>
-                <Input
-                  id="mb-email"
-                  type="email"
-                  placeholder="you@yourdomain.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  required
-                />
-              </div>
+              {!isOAuthProvider && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="mb-email">Email Address</Label>
+                  <Input
+                    id="mb-email"
+                    type="email"
+                    placeholder="you@yourdomain.com"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    required
+                  />
+                </div>
+              )}
 
-              <div className="space-y-1.5">
-                <Label htmlFor="mb-password">Password / App Password</Label>
-                <Input
-                  id="mb-password"
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                />
-              </div>
+              {isOAuthProvider ? (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-3 rounded-2xl border bg-muted/20 p-4">
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="text-sm font-medium">Microsoft Account</p>
+                      <p className="text-xs text-muted-foreground truncate">
+                        {oauthAccessToken && email
+                          ? email
+                          : oauthAccessToken
+                            ? "Connected via Microsoft OAuth 2.0."
+                            : "Sign in securely in your browser — no password stored."}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      {oauthAccessToken && !oauthSigningIn && (
+                        <span className="inline-flex items-center gap-1 text-xs font-medium text-primary">
+                          <CheckCircle2 className="size-4" />
+                          Authorized
+                        </span>
+                      )}
+                      {oauthSigningIn && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            void cancelMicrosoftOAuth();
+                            setOauthSigningIn(false);
+                          }}
+                        >
+                          Cancel
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={oauthSigningIn}
+                        onClick={() => void handleMicrosoftSignIn()}
+                        className="bg-white text-neutral-900 border-neutral-300 hover:bg-neutral-50 hover:text-neutral-900 shadow-xs"
+                      >
+                        <svg
+                          className="size-4 shrink-0"
+                          viewBox="0 0 21 21"
+                          aria-hidden="true"
+                        >
+                          <rect x="1" y="1" width="9" height="9" fill="#F25022" />
+                          <rect x="11" y="1" width="9" height="9" fill="#7FBA00" />
+                          <rect x="1" y="11" width="9" height="9" fill="#00A4EF" />
+                          <rect x="11" y="11" width="9" height="9" fill="#FFB900" />
+                        </svg>
+                        {oauthSigningIn
+                          ? "Signing in..."
+                          : oauthAccessToken
+                            ? "Switch Account"
+                            : "Sign in with Microsoft"}
+                      </Button>
+                    </div>
+                  </div>
+
+                  {oauthAccessToken && !email && (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="mb-email">Outlook Email Address</Label>
+                      <Input
+                        id="mb-email"
+                        type="email"
+                        placeholder="you@outlook.com"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        required
+                      />
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label htmlFor="mb-password">
+                      {provider === "gmail"
+                        ? "16-Character App Password"
+                        : "Password / App Password"}
+                    </Label>
+                    {activeGuide && (
+                      <button
+                        type="button"
+                        onClick={() => setGuideOpen(true)}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                      >
+                        <BookOpen className="size-3.5" />
+                        Step-by-step Setup Guide
+                      </button>
+                    )}
+                  </div>
+                  <Input
+                    id="mb-password"
+                    type="password"
+                    placeholder={
+                      provider === "gmail"
+                        ? "e.g. abcd efgh ijkl mnop"
+                        : undefined
+                    }
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required
+                  />
+                </div>
+              )}
 
               {/* Collapsible Advanced Settings */}
               <div className="border rounded-2xl overflow-hidden">
@@ -576,13 +780,24 @@ export function MailboxesView({
 
               {testResult && (
                 <div
-                  className={`text-sm p-3 rounded-xl border ${
+                  className={`text-sm p-3 rounded-xl border space-y-2 ${
                     testResult.ok
                       ? "bg-primary/10 border-primary/30 text-primary"
                       : "bg-destructive/10 border-destructive/30 text-destructive"
                   }`}
                 >
-                  {testResult.msg}
+                  <p>{testResult.msg}</p>
+                  {testResult.suggestGuide && activeGuide && (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={() => setGuideOpen(true)}
+                    >
+                      <BookOpen className="size-3.5" />
+                      Open Setup Guide
+                    </Button>
+                  )}
                 </div>
               )}
             </form>
@@ -591,7 +806,11 @@ export function MailboxesView({
               <Button
                 type="button"
                 variant="outline"
-                disabled={testing || !email.trim() || !password}
+                disabled={
+                  testing ||
+                  !email.trim() ||
+                  (isOAuthProvider ? !oauthAccessToken : !password)
+                }
                 onClick={() => void handleTest()}
               >
                 <Wifi className="size-4" />
@@ -600,7 +819,11 @@ export function MailboxesView({
               <Button
                 type="submit"
                 form="add-mailbox-form"
-                disabled={saving || !email.trim() || !password}
+                disabled={
+                  saving ||
+                  !email.trim() ||
+                  (isOAuthProvider ? !oauthAccessToken : !password)
+                }
               >
                 {saving ? "Saving..." : "Save Mailbox"}
               </Button>
@@ -608,6 +831,12 @@ export function MailboxesView({
           </Card>
         </div>
       )}
+
+      <ProviderGuideModal
+        open={guideOpen}
+        guide={activeGuide}
+        onClose={() => setGuideOpen(false)}
+      />
 
       <ConfirmDialog
         open={!!confirmDelete}
