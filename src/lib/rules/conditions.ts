@@ -62,6 +62,8 @@ export function getOperatorsFor(type: FieldType): OperatorDef[] {
       return [
         { value: "older_than", label: "is older than" },
         { value: "within_next", label: "is within the next" },
+        { value: "is_before", label: "is before" },
+        { value: "is_after", label: "is after" },
         { value: "is_past", label: "is in the past" },
         { value: "is_future", label: "is in the future" },
         { value: "is_today", label: "is today" },
@@ -136,6 +138,46 @@ export function isMultiValueOperator(op: ConditionOperator): boolean {
   );
 }
 
+const FIELD_COMPARABLE_OPS = new Set<ConditionOperator>([
+  "equals",
+  "not_equals",
+  "contains",
+  "not_contains",
+  "gt",
+  "gte",
+  "lt",
+  "lte",
+  "is_before",
+  "is_after",
+]);
+
+/** Can this operator compare against another field instead of a value? */
+export function supportsFieldComparison(op: ConditionOperator): boolean {
+  return FIELD_COMPARABLE_OPS.has(op);
+}
+
+export type FieldGroup = "date" | "number" | "text" | "other";
+
+/** Fields in the same group can be meaningfully compared with each other. */
+export function fieldGroup(type: FieldType): FieldGroup {
+  switch (type) {
+    case "date":
+    case "datetime":
+      return "date";
+    case "number":
+      return "number";
+    case "text":
+    case "long_text":
+    case "email":
+    case "phone":
+    case "url":
+    case "single_select":
+      return "text";
+    default:
+      return "other";
+  }
+}
+
 export function operatorLabel(type: FieldType, op: ConditionOperator): string {
   return getOperatorsFor(type).find((o) => o.value === op)?.label ?? op;
 }
@@ -204,7 +246,9 @@ function evaluateDate(
   cond: Condition,
   field: ConditionField,
   val: FieldValue | undefined,
-  now: Date
+  now: Date,
+  /** The comparison date for is_before / is_after. */
+  other: Date | null
 ): boolean {
   const d = parseDate(val, field.type);
   if (!d) return false;
@@ -212,6 +256,10 @@ function evaluateDate(
   const n = Number(cond.value);
 
   switch (cond.operator) {
+    case "is_before":
+      return other !== null && d.getTime() < other.getTime();
+    case "is_after":
+      return other !== null && d.getTime() > other.getTime();
     case "older_than": {
       if (!Number.isFinite(n)) return false;
       const threshold = n * unitMs(cond.unit);
@@ -255,8 +303,26 @@ export function evaluateCondition(cond: Condition, ctx: EvalContext): boolean {
   if (op === "is_empty") return isEmptyValue(val);
   if (op === "is_not_empty") return !isEmptyValue(val);
 
+  // What we compare against: a fixed value, or another field's value.
+  let compareRaw: FieldValue | undefined =
+    typeof cond.value === "string" ? cond.value : undefined;
+  let compareType: FieldType = field.type;
+  if (cond.valueField && supportsFieldComparison(op)) {
+    const other = ctx.fields.get(cond.valueField);
+    if (!other) return false;
+    compareRaw = rawValue(other, ctx);
+    compareType = other.type;
+    if (isEmptyValue(compareRaw)) return false;
+  }
+
   if (field.type === "date" || field.type === "datetime") {
-    return evaluateDate(cond, field, val, ctx.now);
+    return evaluateDate(
+      cond,
+      field,
+      val,
+      ctx.now,
+      parseDate(compareRaw, compareType)
+    );
   }
 
   if (field.type === "checkbox") {
@@ -267,7 +333,7 @@ export function evaluateCondition(cond: Condition, ctx: EvalContext): boolean {
 
   if (field.type === "number") {
     const a = typeof val === "number" ? val : Number(val);
-    const b = Number(cond.value);
+    const b = Number(compareRaw);
     if (isEmptyValue(val) || !Number.isFinite(a) || !Number.isFinite(b)) {
       return false;
     }
@@ -306,19 +372,20 @@ export function evaluateCondition(cond: Condition, ctx: EvalContext): boolean {
 
   // text-like and single_select
   const text = toText(val);
+  const compareText = toText(compareRaw);
   switch (op) {
     case "equals":
-      return text.toLowerCase() === String(cond.value ?? "").toLowerCase();
+      return text.toLowerCase() === compareText.toLowerCase();
     case "not_equals":
-      return text.toLowerCase() !== String(cond.value ?? "").toLowerCase();
+      return text.toLowerCase() !== compareText.toLowerCase();
     case "contains":
       return text
         .toLowerCase()
-        .includes(String(cond.value ?? "").toLowerCase());
+        .includes(compareText.toLowerCase());
     case "not_contains":
       return !text
         .toLowerCase()
-        .includes(String(cond.value ?? "").toLowerCase());
+        .includes(compareText.toLowerCase());
     case "is_any_of": {
       const wanted = Array.isArray(cond.value) ? cond.value : [];
       return wanted.includes(text);
@@ -353,6 +420,10 @@ export function describeCondition(
   if (isRelativeTimeOperator(cond.operator)) {
     return `${field.name} ${op} ${cond.value ?? "?"} ${cond.unit ?? "days"}`;
   }
+  if (cond.valueField && supportsFieldComparison(cond.operator)) {
+    const other = fieldMap.get(cond.valueField)?.name ?? "(missing field)";
+    return `${field.name} ${op} [${other}]`;
+  }
   const v = Array.isArray(cond.value)
     ? cond.value.join(", ")
     : String(cond.value ?? "");
@@ -376,7 +447,35 @@ export function findMissingFields(
   for (const g of groups) {
     for (const c of g.conditions) {
       if (!fieldMap.has(c.field)) missing.add(c.field);
+      if (c.valueField && !fieldMap.has(c.valueField)) {
+        missing.add(c.valueField);
+      }
     }
   }
   return [...missing];
+}
+
+/**
+ * Checks that every condition in a group is complete.
+ * Returns a user-facing problem description, or null if valid.
+ */
+export function validateConditionGroup(group: ConditionGroup): string | null {
+  for (const c of group.conditions) {
+    if (!c.field) return "Every condition needs a field.";
+    if (!operatorNeedsValue(c.operator)) continue;
+    if (c.valueField && supportsFieldComparison(c.operator)) continue;
+    if (isMultiValueOperator(c.operator)) {
+      if (!Array.isArray(c.value) || c.value.length === 0) {
+        return "Pick at least one option in each condition.";
+      }
+    } else if (isRelativeTimeOperator(c.operator)) {
+      const n = Number(c.value);
+      if (c.value === "" || !Number.isFinite(n) || n < 0) {
+        return "Enter a valid amount of time in each condition.";
+      }
+    } else if (typeof c.value !== "string" || c.value.trim() === "") {
+      return "Fill in a value for each condition.";
+    }
+  }
+  return null;
 }

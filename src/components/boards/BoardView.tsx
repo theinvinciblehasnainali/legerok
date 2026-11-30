@@ -472,6 +472,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
         open={recordModalOpen}
         boardId={board.id}
         fields={fields}
+        rules={rules}
         editingRecord={editingRecord}
         onClose={() => {
           setRecordModalOpen(false);

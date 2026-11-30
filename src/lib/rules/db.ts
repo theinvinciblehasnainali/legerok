@@ -5,9 +5,13 @@ import type {
   ConditionGroup,
   FormatConfig,
   FormatRule,
+  FormLogicConfig,
+  FormLogicRule,
   ReminderConfig,
   ReminderRule,
   RuleKind,
+  ValidationConfig,
+  ValidationRule,
 } from "./types";
 
 interface RuleRow {
@@ -58,6 +62,50 @@ function parseReminderConfig(json: string): ReminderConfig {
   };
 }
 
+export function defaultValidationConfig(): ValidationConfig {
+  return {
+    severity: "error",
+    message: "",
+    targetField: null,
+    when: { ...EMPTY_GROUP },
+  };
+}
+
+function parseValidationConfig(json: string): ValidationConfig {
+  let raw: Partial<ValidationConfig> = {};
+  try {
+    raw = JSON.parse(json) as Partial<ValidationConfig>;
+  } catch {
+    // fall through to defaults
+  }
+  const base = defaultValidationConfig();
+  return {
+    severity: raw.severity === "warning" ? "warning" : "error",
+    message: typeof raw.message === "string" ? raw.message : base.message,
+    targetField: raw.targetField ?? null,
+    when: normalizeGroup(raw.when),
+  };
+}
+
+export function defaultFormLogicConfig(): FormLogicConfig {
+  return { effect: "hide", targetField: null, when: { ...EMPTY_GROUP } };
+}
+
+function parseFormLogicConfig(json: string): FormLogicConfig {
+  let raw: Partial<FormLogicConfig> = {};
+  try {
+    raw = JSON.parse(json) as Partial<FormLogicConfig>;
+  } catch {
+    // fall through to defaults
+  }
+  return {
+    effect:
+      raw.effect === "show" || raw.effect === "require" ? raw.effect : "hide",
+    targetField: raw.targetField ?? null,
+    when: normalizeGroup(raw.when),
+  };
+}
+
 export function defaultFormatConfig(): FormatConfig {
   return {
     color: "green",
@@ -85,6 +133,34 @@ function parseFormatConfig(json: string): FormatConfig {
 
 function rowToRule(row: RuleRow): AnyRule | null {
   // Add new kinds here as the rules framework grows.
+  if (row.kind === "validation") {
+    const rule: ValidationRule = {
+      id: row.id,
+      boardId: row.board_id,
+      kind: "validation",
+      name: row.name,
+      enabled: row.enabled === 1,
+      position: row.position,
+      config: parseValidationConfig(row.config),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+    return rule;
+  }
+  if (row.kind === "form_logic") {
+    const rule: FormLogicRule = {
+      id: row.id,
+      boardId: row.board_id,
+      kind: "form_logic",
+      name: row.name,
+      enabled: row.enabled === 1,
+      position: row.position,
+      config: parseFormLogicConfig(row.config),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+    return rule;
+  }
   if (row.kind === "format") {
     const rule: FormatRule = {
       id: row.id,
@@ -216,6 +292,34 @@ export async function createFormatRule(
 export async function updateFormatRule(
   id: string,
   input: { name: string; enabled: boolean; config: FormatConfig }
+): Promise<void> {
+  await updateRuleRow(id, input);
+}
+
+export async function createValidationRule(
+  boardId: string,
+  input: { name: string; enabled?: boolean; config: ValidationConfig }
+): Promise<void> {
+  await insertRule("validation", boardId, input);
+}
+
+export async function updateValidationRule(
+  id: string,
+  input: { name: string; enabled: boolean; config: ValidationConfig }
+): Promise<void> {
+  await updateRuleRow(id, input);
+}
+
+export async function createFormLogicRule(
+  boardId: string,
+  input: { name: string; enabled?: boolean; config: FormLogicConfig }
+): Promise<void> {
+  await insertRule("form_logic", boardId, input);
+}
+
+export async function updateFormLogicRule(
+  id: string,
+  input: { name: string; enabled: boolean; config: FormLogicConfig }
 ): Promise<void> {
   await updateRuleRow(id, input);
 }

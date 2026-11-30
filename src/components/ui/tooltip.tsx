@@ -7,7 +7,7 @@ interface TooltipProps {
   children: ReactNode;
   /** Controlled mode (e.g. validation callout). If omitted, opens on hover/focus. */
   open?: boolean;
-  variant?: "default" | "error";
+  variant?: "default" | "error" | "warning";
   side?: "top" | "bottom" | "right";
   /** Auto-hide duration in ms for controlled callouts (pauses while hovered). */
   autoHideMs?: number;
@@ -122,7 +122,9 @@ export function Tooltip({
               "z-[120] max-w-xs rounded-xl px-3 py-1.5 text-xs font-medium shadow-lg pointer-events-auto",
               variant === "error"
                 ? "bg-destructive text-white"
-                : "bg-foreground text-background"
+                : variant === "warning"
+                  ? "bg-amber-500 text-white"
+                  : "bg-foreground text-background"
             )}
           >
             <span>{content}</span>
@@ -130,7 +132,11 @@ export function Tooltip({
             <span
               className={cn(
                 "absolute size-2.5 rotate-45",
-                variant === "error" ? "bg-destructive" : "bg-foreground",
+                variant === "error"
+                  ? "bg-destructive"
+                  : variant === "warning"
+                    ? "bg-amber-500"
+                    : "bg-foreground",
                 coords.actualSide === "right"
                   ? "top-1/2 -translate-y-1/2 -left-1"
                   : coords.actualSide === "top"

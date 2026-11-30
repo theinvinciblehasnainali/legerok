@@ -1,9 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Field, FieldValue, RecordData, RecordItem } from "@/types";
 import { parseFieldOptions } from "@/lib/fields";
+import { notify } from "@/lib/notifications";
 import { createRecord, parseRecordData, updateRecord } from "@/lib/records";
+import { computeFormLogic, computeViolations } from "@/lib/rules/formRules";
+import type { AnyRule } from "@/lib/rules/types";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
@@ -14,6 +18,7 @@ interface RecordFormModalProps {
   open: boolean;
   boardId: string;
   fields: Field[];
+  rules?: AnyRule[];
   editingRecord: RecordItem | null;
   onClose: () => void;
   onSaved: () => Promise<void>;
@@ -23,12 +28,18 @@ export function RecordFormModal({
   open,
   boardId,
   fields,
+  rules = [],
   editingRecord,
   onClose,
   onSaved,
 }: RecordFormModalProps) {
   const [formData, setFormData] = useState<RecordData>({});
   const [errors, setErrors] = useState<{ [key: string]: string }>({});
+  const [warnings, setWarnings] = useState<{ [key: string]: string }>({});
+  const [pendingWarningSave, setPendingWarningSave] = useState<{
+    addAnother: boolean;
+    messages: string[];
+  } | null>(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -45,7 +56,14 @@ export function RecordFormModal({
       setFormData(initial);
     }
     setErrors({});
+    setWarnings({});
+    setPendingWarningSave(null);
   }, [open, editingRecord, fields]);
+
+  const formLogic = useMemo(
+    () => computeFormLogic(rules, fields, formData, editingRecord),
+    [rules, fields, formData, editingRecord]
+  );
 
   if (!open) return null;
 
@@ -58,14 +76,24 @@ export function RecordFormModal({
         return next;
       });
     }
+    if (warnings[key]) {
+      setWarnings((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+    }
   }
 
-  function validate(): boolean {
+  function validate(ignoreWarnings: boolean): boolean {
     const nextErrors: { [key: string]: string } = {};
+    const nextWarnings: { [key: string]: string } = {};
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     const phoneRegex = /^[+\d\s().-]{5,}$/;
 
     for (const f of fields) {
+      if (formLogic.hidden.has(f.key)) continue;
+
       const val = formData[f.key];
       const isEmpty =
         val === undefined ||
@@ -73,7 +101,8 @@ export function RecordFormModal({
         (typeof val === "string" && val.trim() === "") ||
         (Array.isArray(val) && val.length === 0);
 
-      if (f.required === 1 && isEmpty) {
+      const isRequired = f.required === 1 || formLogic.required.has(f.key);
+      if (isRequired && isEmpty) {
         nextErrors[f.key] = `${f.name} is required`;
         continue;
       }
@@ -96,12 +125,73 @@ export function RecordFormModal({
         nextErrors[f.key] = "Enter a valid phone number";
       }
     }
+
+    const violations = computeViolations(
+      rules,
+      fields,
+      formData,
+      editingRecord,
+      formLogic.hidden
+    );
+    const generalErrors: string[] = [];
+    const warningMessages: string[] = [];
+
+    for (const v of violations) {
+      if (v.severity === "error") {
+        if (v.targetField) {
+          nextErrors[v.targetField] ??= v.message;
+        } else {
+          generalErrors.push(v.message);
+        }
+      } else {
+        if (v.targetField) {
+          nextWarnings[v.targetField] ??= v.message;
+        }
+        warningMessages.push(v.message);
+      }
+    }
+
     setErrors(nextErrors);
-    return Object.keys(nextErrors).length === 0;
+    setWarnings(nextWarnings);
+
+    if (generalErrors.length > 0) {
+      notify.error("Cannot save record", generalErrors[0]);
+    }
+
+    if (Object.keys(nextErrors).length > 0 || generalErrors.length > 0) {
+      return false;
+    }
+
+    if (!ignoreWarnings && warningMessages.length > 0) {
+      return false;
+    }
+
+    return true;
   }
 
-  async function handleSave(addAnother: boolean) {
-    if (!validate()) return;
+  async function handleSave(addAnother: boolean, ignoreWarnings = false) {
+    const violations = computeViolations(
+      rules,
+      fields,
+      formData,
+      editingRecord,
+      formLogic.hidden
+    );
+    const isValid = validate(ignoreWarnings);
+    if (!isValid) {
+      if (!ignoreWarnings) {
+        const hasError = violations.some((v) => v.severity === "error");
+        const warningMessages = violations
+          .filter((v) => v.severity === "warning")
+          .map((v) => v.message);
+        if (!hasError && warningMessages.length > 0) {
+          setPendingWarningSave({ addAnother, messages: warningMessages });
+        }
+      }
+      return;
+    }
+
+    setPendingWarningSave(null);
     setSaving(true);
     try {
       // Normalize number fields
@@ -309,31 +399,44 @@ export function RecordFormModal({
         </CardHeader>
 
         <CardContent className="flex-1 overflow-y-auto space-y-4 pt-4">
-          {fields.map((field) => (
-            <div key={field.id} className="space-y-1.5">
-              <Label htmlFor={`rec-${field.key}`}>
-                {field.name}
-                {field.required === 1 && (
-                  <span className="text-destructive">*</span>
-                )}
-              </Label>
-              <Tooltip
-                open={Boolean(errors[field.key])}
-                content={errors[field.key]}
-                variant="error"
-                autoHideMs={12000}
-                onAutoHide={() =>
-                  setErrors((prev) => {
-                    const next = { ...prev };
-                    delete next[field.key];
-                    return next;
-                  })
-                }
-              >
-                {renderFieldInput(field)}
-              </Tooltip>
-            </div>
-          ))}
+          {fields
+            .filter((field) => !formLogic.hidden.has(field.key))
+            .map((field) => {
+              const isRequired =
+                field.required === 1 || formLogic.required.has(field.key);
+              const tooltipText = errors[field.key] ?? warnings[field.key];
+              const tooltipVariant = errors[field.key] ? "error" : "warning";
+              return (
+                <div key={field.id} className="space-y-1.5">
+                  <Label htmlFor={`rec-${field.key}`}>
+                    {field.name}
+                    {isRequired && <span className="text-destructive">*</span>}
+                  </Label>
+                  <Tooltip
+                    open={Boolean(tooltipText)}
+                    content={tooltipText}
+                    variant={tooltipVariant}
+                    autoHideMs={12000}
+                    onAutoHide={() => {
+                      setErrors((prev) => {
+                        if (!prev[field.key]) return prev;
+                        const next = { ...prev };
+                        delete next[field.key];
+                        return next;
+                      });
+                      setWarnings((prev) => {
+                        if (!prev[field.key]) return prev;
+                        const next = { ...prev };
+                        delete next[field.key];
+                        return next;
+                      });
+                    }}
+                  >
+                    {renderFieldInput(field)}
+                  </Tooltip>
+                </div>
+              );
+            })}
         </CardContent>
 
         <CardFooter className="flex justify-end gap-2 border-t pt-4">
@@ -354,6 +457,23 @@ export function RecordFormModal({
           </Button>
         </CardFooter>
       </Card>
+
+      <ConfirmDialog
+        open={!!pendingWarningSave}
+        title="Save with warnings?"
+        description={
+          pendingWarningSave
+            ? pendingWarningSave.messages.join(" ")
+            : ""
+        }
+        confirmLabel="Save anyway"
+        onConfirm={() => {
+          if (pendingWarningSave) {
+            void handleSave(pendingWarningSave.addAnother, true);
+          }
+        }}
+        onCancel={() => setPendingWarningSave(null)}
+      />
     </div>
   );
 }

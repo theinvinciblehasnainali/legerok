@@ -25,9 +25,7 @@ import {
   describeGroup,
   findMissingFields,
   getConditionFields,
-  isMultiValueOperator,
-  isRelativeTimeOperator,
-  operatorNeedsValue,
+  validateConditionGroup as validateGroup,
 } from "@/lib/rules/conditions";
 import {
   createFormatRule,
@@ -40,7 +38,6 @@ import {
 import { countMatches, isFormat } from "@/lib/rules/formatting";
 import { buildFieldMap, REMINDER_COLORS } from "@/lib/rules/reminders";
 import type {
-  ConditionGroup,
   FormatConfig,
   FormatRule,
   RuleColor,
@@ -57,26 +54,6 @@ interface Draft {
 }
 
 const COLOR_KEYS = Object.keys(REMINDER_COLORS) as RuleColor[];
-
-function validateGroup(group: ConditionGroup): string | null {
-  for (const c of group.conditions) {
-    if (!c.field) return "Every condition needs a field.";
-    if (!operatorNeedsValue(c.operator)) continue;
-    if (isMultiValueOperator(c.operator)) {
-      if (!Array.isArray(c.value) || c.value.length === 0) {
-        return "Pick at least one option in each condition.";
-      }
-    } else if (isRelativeTimeOperator(c.operator)) {
-      const n = Number(c.value);
-      if (c.value === "" || !Number.isFinite(n) || n < 0) {
-        return "Enter a valid amount of time in each condition.";
-      }
-    } else if (typeof c.value !== "string" || c.value.trim() === "") {
-      return "Fill in a value for each condition.";
-    }
-  }
-  return null;
-}
 
 export function FormatPanel({
   boardId,

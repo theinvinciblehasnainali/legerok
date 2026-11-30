@@ -8,7 +8,7 @@ import type { FieldType } from "@/types";
  * add a new member to `RuleKind`, a config interface, and an entry in
  * `AnyRule`. Storage (`board_rules`) and the condition engine are shared.
  */
-export type RuleKind = "reminder" | "format";
+export type RuleKind = "reminder" | "format" | "validation" | "form_logic";
 
 export interface RuleBase<K extends RuleKind, C> {
   id: string;
@@ -43,6 +43,8 @@ export type ConditionOperator =
   | "is_past"
   | "is_future"
   | "is_today"
+  | "is_before"
+  | "is_after"
   // selects
   | "is_any_of"
   | "is_none_of"
@@ -64,6 +66,11 @@ export interface Condition {
   field: string;
   operator: ConditionOperator;
   value?: ConditionValue;
+  /**
+   * When set, the condition compares against this other field's value
+   * instead of `value` (e.g. "Last Followup is before First Contact").
+   */
+  valueField?: string;
   unit?: TimeUnit;
 }
 
@@ -120,4 +127,34 @@ export interface FormatConfig {
 
 export type FormatRule = RuleBase<"format", FormatConfig>;
 
-export type AnyRule = ReminderRule | FormatRule;
+/* --------------------------- Validation rules ------------------------ */
+
+export interface ValidationConfig {
+  /** error blocks saving; warning asks the user to confirm. */
+  severity: "error" | "warning";
+  /** Shown to the user when the rule is violated. */
+  message: string;
+  /** Field whose input shows the message. null = general notification. */
+  targetField: string | null;
+  /** The rule is VIOLATED while these conditions are true. */
+  when: ConditionGroup;
+}
+
+export type ValidationRule = RuleBase<"validation", ValidationConfig>;
+
+/* ------------------------ Conditional form behavior ------------------ */
+
+export interface FormLogicConfig {
+  /**
+   * show: field is visible only while the conditions hold.
+   * hide: field is hidden while the conditions hold.
+   * require: field becomes required while the conditions hold.
+   */
+  effect: "show" | "hide" | "require";
+  targetField: string | null;
+  when: ConditionGroup;
+}
+
+export type FormLogicRule = RuleBase<"form_logic", FormLogicConfig>;
+
+export type AnyRule = ReminderRule | FormatRule | ValidationRule | FormLogicRule;

@@ -44,7 +44,7 @@ export function RulesModal({
         onClick={(e) => e.stopPropagation()}
       >
         {RULE_KINDS.length > 1 && (
-          <div className="flex gap-1 border-b px-4 pt-3 shrink-0">
+          <div className="flex gap-1 border-b px-4 pt-3 shrink-0 overflow-x-auto">
             {RULE_KINDS.map((k) => {
               const count = rules.filter((r) => r.kind === k.kind).length;
               const isActive = k.kind === active.kind;

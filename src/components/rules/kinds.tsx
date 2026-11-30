@@ -1,7 +1,9 @@
 import type { Field, RecordItem } from "@/types";
 import type { AnyRule, RuleKind } from "@/lib/rules/types";
 import { FormatPanel } from "./FormatPanel";
+import { FormLogicPanel } from "./FormLogicPanel";
 import { ReminderPanel } from "./ReminderPanel";
+import { ValidationPanel } from "./ValidationPanel";
 
 /** Props every rule-kind panel receives from the Rules modal. */
 export interface RulePanelProps {
@@ -30,4 +32,6 @@ export interface RuleKindDef {
 export const RULE_KINDS: RuleKindDef[] = [
   { kind: "reminder", label: "Reminders", Panel: ReminderPanel },
   { kind: "format", label: "Formatting", Panel: FormatPanel },
+  { kind: "validation", label: "Validation", Panel: ValidationPanel },
+  { kind: "form_logic", label: "Form behavior", Panel: FormLogicPanel },
 ];

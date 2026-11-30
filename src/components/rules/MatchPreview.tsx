@@ -6,6 +6,8 @@ interface MatchPreviewProps {
   /** Records the trigger matches but the stop conditions silence. */
   silenced?: number;
   hasTrigger: boolean;
+  /** Custom wording for the headline, given matching and total counts. */
+  phrase?: (matching: number, total: number) => string;
 }
 
 /**
@@ -17,7 +19,11 @@ export function MatchPreview({
   matching,
   silenced = 0,
   hasTrigger,
+  phrase,
 }: MatchPreviewProps) {
+  const headline = phrase
+    ? phrase(matching, total)
+    : `Matches ${matching} of ${total} ${total === 1 ? "record" : "records"} right now`;
   return (
     <div className="flex items-start gap-2.5 rounded-xl border bg-muted/30 px-3 py-2.5 text-sm">
       {matching > 0 ? (
@@ -27,9 +33,7 @@ export function MatchPreview({
       )}
       <div className="space-y-0.5">
         <p className="font-medium">
-          {!hasTrigger
-            ? "Add a condition to see a preview."
-            : `Matches ${matching} of ${total} ${total === 1 ? "record" : "records"} right now`}
+          {!hasTrigger ? "Add a condition to see a preview." : headline}
         </p>
         {hasTrigger && silenced > 0 && (
           <p className="text-xs text-muted-foreground">

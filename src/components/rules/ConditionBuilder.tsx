@@ -1,13 +1,16 @@
 import { v4 as uuidv4 } from "uuid";
+import type { ReactNode } from "react";
 import { Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import {
+  fieldGroup,
   getOperatorsFor,
   isMultiValueOperator,
   isRelativeTimeOperator,
   operatorNeedsValue,
+  supportsFieldComparison,
 } from "@/lib/rules/conditions";
 import type {
   Condition,
@@ -61,10 +64,12 @@ const UNIT_OPTIONS: { value: TimeUnit; label: string }[] = [
 function ValueEditor({
   condition,
   field,
+  allFields,
   onChange,
 }: {
   condition: Condition;
   field: ConditionField;
+  allFields: ConditionField[];
   onChange: (patch: Partial<Condition>) => void;
 }) {
   const op = condition.operator;
@@ -136,12 +141,13 @@ function ValueEditor({
     );
   }
 
+  let fixed: ReactNode;
   if (
     field.type === "single_select" &&
     (op === "equals" || op === "not_equals") &&
     (field.choices?.length ?? 0) > 0
   ) {
-    return (
+    fixed = (
       <Select
         className="w-44"
         value={typeof condition.value === "string" ? condition.value : ""}
@@ -149,18 +155,64 @@ function ValueEditor({
         options={(field.choices ?? []).map((c) => ({ value: c, label: c }))}
       />
     );
+  } else {
+    const inputType =
+      field.type === "number"
+        ? "number"
+        : field.type === "date"
+          ? "date"
+          : field.type === "datetime"
+            ? "datetime-local"
+            : "text";
+    fixed = (
+      <Input
+        type={inputType}
+        className="h-9 w-48"
+        aria-label="Value"
+        placeholder="Value"
+        disableHistory
+        value={typeof condition.value === "string" ? condition.value : ""}
+        onChange={(e) => onChange({ value: e.target.value })}
+      />
+    );
   }
 
+  // Compare against another field of a comparable type instead of a value.
+  const candidates = allFields.filter(
+    (f) => f.key !== condition.field && fieldGroup(f.type) === fieldGroup(field.type)
+  );
+  if (!supportsFieldComparison(op) || candidates.length === 0) {
+    return <>{fixed}</>;
+  }
+  const fieldMode = condition.valueField !== undefined;
   return (
-    <Input
-      type={field.type === "number" ? "number" : "text"}
-      className="h-9 w-48"
-      aria-label="Value"
-      placeholder="Value"
-      disableHistory
-      value={typeof condition.value === "string" ? condition.value : ""}
-      onChange={(e) => onChange({ value: e.target.value })}
-    />
+    <div className="flex flex-wrap items-center gap-2">
+      <Select
+        className="w-36"
+        value={fieldMode ? "field" : "value"}
+        onValueChange={(mode) =>
+          onChange(
+            mode === "field"
+              ? { valueField: candidates[0].key, value: "" }
+              : { valueField: undefined, value: "" }
+          )
+        }
+        options={[
+          { value: "value", label: "a value" },
+          { value: "field", label: "another field" },
+        ]}
+      />
+      {fieldMode ? (
+        <Select
+          className="w-44"
+          value={condition.valueField ?? ""}
+          onValueChange={(key) => onChange({ valueField: key })}
+          options={candidates.map((f) => ({ value: f.key, label: f.name }))}
+        />
+      ) : (
+        fixed
+      )}
+    </div>
   );
 }
 
@@ -191,6 +243,7 @@ export function ConditionBuilder({
     updateCondition(cond.id, {
       field: key,
       operator,
+      valueField: undefined,
       value: stillValid && field.type === fieldMap.get(cond.field)?.type
         ? cond.value
         : defaultValue(field, operator),
@@ -200,6 +253,7 @@ export function ConditionBuilder({
   function changeOperator(cond: Condition, field: ConditionField, op: ConditionOperator) {
     updateCondition(cond.id, {
       operator: op,
+      valueField: undefined,
       value: defaultValue(field, op),
     });
   }
@@ -252,6 +306,7 @@ export function ConditionBuilder({
                 <ValueEditor
                   condition={cond}
                   field={field}
+                  allFields={fields}
                   onChange={(patch) => updateCondition(cond.id, patch)}
                 />
               </>

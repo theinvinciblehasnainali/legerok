@@ -17,10 +17,8 @@ import {
   describeGroup,
   findMissingFields,
   getConditionFields,
-  isMultiValueOperator,
-  isRelativeTimeOperator,
-  operatorNeedsValue,
   SYSTEM_FIELD_UPDATED,
+  validateConditionGroup as validateGroup,
 } from "@/lib/rules/conditions";
 import {
   createReminder,
@@ -37,7 +35,6 @@ import {
   reminderBadgeText,
 } from "@/lib/rules/reminders";
 import type {
-  ConditionGroup,
   ReminderColor,
   ReminderConfig,
   ReminderRule,
@@ -54,26 +51,6 @@ interface Draft {
 }
 
 const COLOR_KEYS = Object.keys(REMINDER_COLORS) as ReminderColor[];
-
-function validateGroup(group: ConditionGroup): string | null {
-  for (const c of group.conditions) {
-    if (!c.field) return "Every condition needs a field.";
-    if (!operatorNeedsValue(c.operator)) continue;
-    if (isMultiValueOperator(c.operator)) {
-      if (!Array.isArray(c.value) || c.value.length === 0) {
-        return "Pick at least one option in each condition.";
-      }
-    } else if (isRelativeTimeOperator(c.operator)) {
-      const n = Number(c.value);
-      if (c.value === "" || !Number.isFinite(n) || n < 0) {
-        return "Enter a valid amount of time in each condition.";
-      }
-    } else if (typeof c.value !== "string" || c.value.trim() === "") {
-      return "Fill in a value for each condition.";
-    }
-  }
-  return null;
-}
 
 export function ReminderPanel({
   boardId,
