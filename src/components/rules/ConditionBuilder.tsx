@@ -26,6 +26,8 @@ interface ConditionBuilderProps {
   onChange: (group: ConditionGroup) => void;
   addLabel?: string;
   emptyHint?: string;
+  /** Expose update-transition operators (changed, changed from, changed to). */
+  allowChangeOperators?: boolean;
 }
 
 export function newCondition(fields: ConditionField[]): Condition {
@@ -144,7 +146,7 @@ function ValueEditor({
   let fixed: ReactNode;
   if (
     field.type === "single_select" &&
-    (op === "equals" || op === "not_equals") &&
+    (op === "equals" || op === "not_equals" || op === "changed_from" || op === "changed_to") &&
     (field.choices?.length ?? 0) > 0
   ) {
     fixed = (
@@ -222,6 +224,7 @@ export function ConditionBuilder({
   onChange,
   addLabel = "Add condition",
   emptyHint,
+  allowChangeOperators = false,
 }: ConditionBuilderProps) {
   const fieldMap = new Map(fields.map((f) => [f.key, f]));
 
@@ -237,7 +240,7 @@ export function ConditionBuilder({
   function changeField(cond: Condition, key: string) {
     const field = fieldMap.get(key);
     if (!field) return;
-    const ops = getOperatorsFor(field.type);
+    const ops = getOperatorsFor(field.type, allowChangeOperators && !field.system);
     const stillValid = ops.some((o) => o.value === cond.operator);
     const operator = stillValid ? cond.operator : ops[0].value;
     updateCondition(cond.id, {
@@ -282,7 +285,9 @@ export function ConditionBuilder({
 
       {group.conditions.map((cond) => {
         const field = fieldMap.get(cond.field);
-        const operators = field ? getOperatorsFor(field.type) : [];
+        const operators = field
+          ? getOperatorsFor(field.type, allowChangeOperators && !field.system)
+          : [];
         return (
           <div
             key={cond.id}

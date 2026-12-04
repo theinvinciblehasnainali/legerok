@@ -22,18 +22,20 @@ export async function getRecords(boardId: string): Promise<RecordItem[]> {
 
 export async function createRecord(boardId: string, data: RecordData): Promise<RecordItem> {
   const db = await getDb();
-  const finalData = await runBoardAutomations({
+  const id = uuidv4();
+  const auto = await runBoardAutomations({
     boardId,
     event: "create",
+    recordId: id,
     afterData: data,
   });
   const now = new Date().toISOString();
-  const id = uuidv4();
+  const archivedAt = auto.archiveDecision === true ? now : null;
 
   await db.execute(
-    `INSERT INTO records (id, board_id, data, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5)`,
-    [id, boardId, JSON.stringify(finalData), now, now]
+    `INSERT INTO records (id, board_id, data, archived_at, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    [id, boardId, JSON.stringify(auto.data), archivedAt, now, now]
   );
 
   const rows = await db.select<RecordItem[]>("SELECT * FROM records WHERE id = $1", [id]);
@@ -49,19 +51,26 @@ export async function updateRecord(id: string, data: RecordData): Promise<Record
     [id]
   );
   const existing = existingRows[0];
-  const finalData = existing
+  const auto = existing
     ? await runBoardAutomations({
         boardId: existing.board_id,
         event: "update",
+        recordId: id,
         beforeRecord: existing,
         afterData: data,
       })
-    : data;
+    : { data, archiveDecision: null };
   const now = new Date().toISOString();
+  const archivedAt =
+    auto.archiveDecision === true
+      ? now
+      : auto.archiveDecision === false
+        ? null
+        : existing?.archived_at ?? null;
 
   await db.execute(
-    `UPDATE records SET data = $1, updated_at = $2 WHERE id = $3`,
-    [JSON.stringify(finalData), now, id]
+    `UPDATE records SET data = $1, archived_at = $2, updated_at = $3 WHERE id = $4`,
+    [JSON.stringify(auto.data), archivedAt, now, id]
   );
 
   const rows = await db.select<RecordItem[]>("SELECT * FROM records WHERE id = $1", [id]);

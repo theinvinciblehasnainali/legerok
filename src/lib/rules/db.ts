@@ -20,6 +20,7 @@ import type {
   ReminderConfig,
   ReminderRule,
   RuleKind,
+  RuleRunLog,
   ValidationConfig,
   ValidationRule,
 } from "./types";
@@ -208,7 +209,9 @@ function parseAutomationConfig(json: string): AutomationConfig {
   const base = defaultAutomationConfig();
   return {
     trigger:
-      raw.trigger === "on_create" || raw.trigger === "on_update"
+      raw.trigger === "on_create" ||
+      raw.trigger === "on_update" ||
+      raw.trigger === "on_schedule"
         ? raw.trigger
         : base.trigger,
     timing: raw.timing === "when_matched" ? "when_matched" : base.timing,
@@ -532,6 +535,8 @@ export async function updateAutomationRule(
   input: { name: string; enabled: boolean; config: AutomationConfig }
 ): Promise<void> {
   await updateRuleRow(id, input);
+  const db = await getDb();
+  await db.execute("DELETE FROM rule_alert_state WHERE rule_id = $1", [id]);
 }
 
 export async function createDefaultsRule(
@@ -660,4 +665,55 @@ export async function clearAlerted(
 export async function clearAlertedForRule(ruleId: string): Promise<void> {
   const db = await getDb();
   await db.execute("DELETE FROM rule_alert_state WHERE rule_id = $1", [ruleId]);
+}
+
+/* ----------------------------- Run logs ------------------------------ */
+
+export async function addRuleRunLog(input: {
+  boardId: string;
+  ruleId: string;
+  ruleName: string;
+  recordId: string;
+  triggerType: string;
+  summary: string;
+}): Promise<void> {
+  const db = await getDb();
+  await db.execute(
+    `INSERT INTO rule_run_logs (id, board_id, rule_id, rule_name, record_id, trigger_type, summary, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [
+      uuidv4(),
+      input.boardId,
+      input.ruleId,
+      input.ruleName,
+      input.recordId,
+      input.triggerType,
+      input.summary,
+      new Date().toISOString(),
+    ]
+  );
+  // Keep latest 200 logs per board
+  await db.execute(
+    `DELETE FROM rule_run_logs
+     WHERE board_id = $1 AND id NOT IN (
+       SELECT id FROM rule_run_logs WHERE board_id = $1 ORDER BY created_at DESC LIMIT 200
+     )`,
+    [input.boardId]
+  );
+}
+
+export async function getRuleRunLogs(
+  boardId: string,
+  limit = 40
+): Promise<RuleRunLog[]> {
+  const db = await getDb();
+  return await db.select<RuleRunLog[]>(
+    "SELECT * FROM rule_run_logs WHERE board_id = $1 ORDER BY created_at DESC LIMIT $2",
+    [boardId, limit]
+  );
+}
+
+export async function clearRuleRunLogs(boardId: string): Promise<void> {
+  const db = await getDb();
+  await db.execute("DELETE FROM rule_run_logs WHERE board_id = $1", [boardId]);
 }

@@ -21,7 +21,11 @@ import { RulesModal } from "@/components/rules/RulesModal";
 import { getBoardRules } from "@/lib/rules/db";
 import { computeActiveReminders, isReminder } from "@/lib/rules/reminders";
 import { computeFormatting, isFormat } from "@/lib/rules/formatting";
-import { runReminderCheck } from "@/lib/rules/runner";
+import {
+  runLifecycleCheck,
+  runReminderCheck,
+  runScheduledAutomations,
+} from "@/lib/rules/runner";
 import type { AnyRule } from "@/lib/rules/types";
 import {
   AlertCircle,
@@ -70,6 +74,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
   async function loadAll(showLoading = false) {
     if (showLoading) setLoading(true);
     try {
+      await Promise.all([runLifecycleCheck(), runScheduledAutomations()]);
       const [b, f, r, ru] = await Promise.all([
         getBoard(boardId),
         getFields(boardId),
@@ -99,11 +104,18 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     void loadAll(true);
   }, [boardId]);
 
-  // Time-based reminders: re-evaluate every minute.
+  // Time-based reminders & lifecycle: re-evaluate every minute.
   useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 60_000);
+    const timer = setInterval(() => {
+      setNow(new Date());
+      void Promise.all([runLifecycleCheck(), runScheduledAutomations()]).then(
+        ([archived, autoChanged]) => {
+          if (archived || autoChanged) void loadAll();
+        }
+      );
+    }, 60_000);
     return () => clearInterval(timer);
-  }, []);
+  }, [boardId]);
 
   const activeRecordsList = useMemo(
     () => records.filter((r) => !r.archived_at),

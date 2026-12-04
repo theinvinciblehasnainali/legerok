@@ -233,6 +233,27 @@ pub fn run() {
             "#,
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 9,
+            description: "add_rule_run_logs",
+            sql: r#"
+                CREATE TABLE IF NOT EXISTS rule_run_logs (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    board_id TEXT NOT NULL,
+                    rule_id TEXT NOT NULL,
+                    rule_name TEXT NOT NULL,
+                    record_id TEXT NOT NULL,
+                    trigger_type TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (board_id) REFERENCES boards(id) ON DELETE CASCADE
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_rule_run_logs_board
+                ON rule_run_logs(board_id, created_at DESC);
+            "#,
+            kind: MigrationKind::Up,
+        },
     ];
 
     tauri::Builder::default()

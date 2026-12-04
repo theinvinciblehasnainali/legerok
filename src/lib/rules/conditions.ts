@@ -55,11 +55,21 @@ const EMPTY_OPS: OperatorDef[] = [
   { value: "is_not_empty", label: "is not empty" },
 ];
 
-export function getOperatorsFor(type: FieldType): OperatorDef[] {
+const CHANGE_OPS: OperatorDef[] = [
+  { value: "changed", label: "changed" },
+  { value: "changed_from", label: "changed from" },
+  { value: "changed_to", label: "changed to" },
+];
+
+export function getOperatorsFor(
+  type: FieldType,
+  includeChangeOps = false
+): OperatorDef[] {
+  let base: OperatorDef[];
   switch (type) {
     case "date":
     case "datetime":
-      return [
+      base = [
         { value: "older_than", label: "is older than" },
         { value: "within_next", label: "is within the next" },
         { value: "is_before", label: "is before" },
@@ -69,8 +79,9 @@ export function getOperatorsFor(type: FieldType): OperatorDef[] {
         { value: "is_today", label: "is today" },
         ...EMPTY_OPS,
       ];
+      break;
     case "number":
-      return [
+      base = [
         { value: "equals", label: "=" },
         { value: "not_equals", label: "≠" },
         { value: "gt", label: ">" },
@@ -79,28 +90,32 @@ export function getOperatorsFor(type: FieldType): OperatorDef[] {
         { value: "lte", label: "≤" },
         ...EMPTY_OPS,
       ];
+      break;
     case "single_select":
-      return [
+      base = [
         { value: "equals", label: "is" },
         { value: "not_equals", label: "is not" },
         { value: "is_any_of", label: "is any of" },
         { value: "is_none_of", label: "is none of" },
         ...EMPTY_OPS,
       ];
+      break;
     case "multi_select":
-      return [
+      base = [
         { value: "contains_any", label: "contains any of" },
         { value: "contains_all", label: "contains all of" },
         { value: "contains_none", label: "contains none of" },
         ...EMPTY_OPS,
       ];
+      break;
     case "checkbox":
-      return [
+      base = [
         { value: "is_checked", label: "is checked" },
         { value: "is_unchecked", label: "is unchecked" },
       ];
+      break;
     default:
-      return [
+      base = [
         { value: "equals", label: "is" },
         { value: "not_equals", label: "is not" },
         { value: "contains", label: "contains" },
@@ -108,6 +123,7 @@ export function getOperatorsFor(type: FieldType): OperatorDef[] {
         ...EMPTY_OPS,
       ];
   }
+  return includeChangeOps ? [...base, ...CHANGE_OPS] : base;
 }
 
 const NO_VALUE_OPS = new Set<ConditionOperator>([
@@ -118,6 +134,7 @@ const NO_VALUE_OPS = new Set<ConditionOperator>([
   "is_unchecked",
   "is_empty",
   "is_not_empty",
+  "changed",
 ]);
 
 export function operatorNeedsValue(op: ConditionOperator): boolean {
@@ -179,7 +196,7 @@ export function fieldGroup(type: FieldType): FieldGroup {
 }
 
 export function operatorLabel(type: FieldType, op: ConditionOperator): string {
-  return getOperatorsFor(type).find((o) => o.value === op)?.label ?? op;
+  return getOperatorsFor(type, true).find((o) => o.value === op)?.label ?? op;
 }
 
 /* ---------------------------- Evaluation ---------------------------- */
@@ -187,6 +204,8 @@ export function operatorLabel(type: FieldType, op: ConditionOperator): string {
 export interface EvalContext {
   record: RecordItem;
   data: RecordData;
+  /** Previous record data (present on updates, used by changed* operators). */
+  previousData?: RecordData;
   fields: Map<string, ConditionField>;
   now: Date;
 }
@@ -302,6 +321,16 @@ export function evaluateCondition(cond: Condition, ctx: EvalContext): boolean {
 
   if (op === "is_empty") return isEmptyValue(val);
   if (op === "is_not_empty") return !isEmptyValue(val);
+
+  if (op === "changed" || op === "changed_from" || op === "changed_to") {
+    if (!ctx.previousData) return false;
+    const prevText = toText(ctx.previousData[field.key]).trim().toLowerCase();
+    const currText = toText(val).trim().toLowerCase();
+    if (prevText === currText) return false;
+    if (op === "changed") return true;
+    const target = String(cond.value ?? "").trim().toLowerCase();
+    return op === "changed_from" ? prevText === target : currText === target;
+  }
 
   // What we compare against: a fixed value, or another field's value.
   let compareRaw: FieldValue | undefined =

@@ -65,7 +65,11 @@ export type ConditionOperator =
   | "is_unchecked"
   // universal
   | "is_empty"
-  | "is_not_empty";
+  | "is_not_empty"
+  // update transitions (automations)
+  | "changed"
+  | "changed_from"
+  | "changed_to";
 
 export type ConditionValue = string | string[];
 
@@ -171,7 +175,8 @@ export type FormLogicRule = RuleBase<"form_logic", FormLogicConfig>;
 export type AutomationTrigger =
   | "on_create"
   | "on_update"
-  | "on_create_or_update";
+  | "on_create_or_update"
+  | "on_schedule";
 
 export type AutomationTiming = "when_became_true" | "when_matched";
 
@@ -181,8 +186,12 @@ export type AutomationAction =
       type: "set_field";
       field: string;
       value: string | boolean | string[];
-      /** For date/datetime fields: set to current date/time when the rule runs. */
+      /** For date/datetime fields: set to current date/time (+ optional dateOffsetDays). */
       useToday?: boolean;
+      /** Offset in days when useToday is true (e.g. 3 for Today + 3 days). */
+      dateOffsetDays?: number;
+      /** Optional source field key to copy value from instead of a static value. */
+      copyFromField?: string;
     }
   | {
       id: string;
@@ -197,11 +206,45 @@ export type AutomationAction =
     }
   | {
       id: string;
+      type: "modify_tags";
+      field: string;
+      mode: "add" | "remove";
+      tags: string[];
+    }
+  | {
+      id: string;
+      type: "append_text";
+      field: string;
+      text: string;
+    }
+  | {
+      id: string;
+      type: "archive_record";
+      archive: boolean;
+    }
+  | {
+      id: string;
+      type: "copy_to_board";
+      targetBoardId: string;
+    }
+  | {
+      id: string;
       type: "notify";
       notificationType: "info" | "success" | "warning";
       title: string;
       message: string;
     };
+
+export interface RuleRunLog {
+  id: string;
+  board_id: string;
+  rule_id: string;
+  rule_name: string;
+  record_id: string;
+  trigger_type: string;
+  summary: string;
+  created_at: string;
+}
 
 export interface AutomationConfig {
   trigger: AutomationTrigger;
