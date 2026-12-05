@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { LegeRokModule } from "@/sdk/types";
 import { AVAILABLE_MODULES } from "@/sdk/registry";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -9,20 +10,46 @@ interface ModulesViewProps {
   enabledModuleIds: string[];
   onToggleModule: (moduleId: string, enabled: boolean) => Promise<void>;
   onOpenModule: (moduleId: string) => void;
+  embedded?: boolean;
+}
+
+interface PointerDragState {
+  moduleId: string;
+  startX: number;
+  startY: number;
+  x: number;
+  y: number;
+  active: boolean;
+}
+
+function pointInRect(x: number, y: number, rect: DOMRect | undefined): boolean {
+  if (!rect) return false;
+  return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
 }
 
 export function ModulesView({
   enabledModuleIds,
   onToggleModule,
   onOpenModule,
+  embedded = false,
 }: ModulesViewProps) {
-  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dragState, setDragState] = useState<PointerDragState | null>(null);
   const [dragOverZone, setDragOverZone] = useState<"available" | "active" | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  const availableZoneRef = useRef<HTMLDivElement>(null);
+  const activeZoneRef = useRef<HTMLDivElement>(null);
+  const dragStateRef = useRef<PointerDragState | null>(null);
+  dragStateRef.current = dragState;
 
   const enabledSet = new Set(enabledModuleIds);
   const availableModules = AVAILABLE_MODULES.filter((m) => !enabledSet.has(m.id));
   const activeModules = AVAILABLE_MODULES.filter((m) => enabledSet.has(m.id));
+
+  const draggingId = dragState?.active ? dragState.moduleId : null;
+  const draggedModule = draggingId
+    ? AVAILABLE_MODULES.find((m) => m.id === draggingId) ?? null
+    : null;
 
   async function handleSetEnabled(moduleId: string, enabled: boolean) {
     setBusyId(moduleId);
@@ -30,30 +57,80 @@ export function ModulesView({
       await onToggleModule(moduleId, enabled);
     } finally {
       setBusyId(null);
-      setDraggingId(null);
+      setDragState(null);
       setDragOverZone(null);
     }
   }
 
-  function handleDragStart(e: React.DragEvent, moduleId: string) {
-    setDraggingId(moduleId);
-    e.dataTransfer.setData("text/plain", moduleId);
-    e.dataTransfer.effectAllowed = "move";
+  function detectZone(x: number, y: number): "available" | "active" | null {
+    if (pointInRect(x, y, activeZoneRef.current?.getBoundingClientRect())) {
+      return "active";
+    }
+    if (pointInRect(x, y, availableZoneRef.current?.getBoundingClientRect())) {
+      return "available";
+    }
+    return null;
   }
 
-  function handleDrop(e: React.DragEvent, targetZone: "available" | "active") {
-    e.preventDefault();
-    const moduleId = e.dataTransfer.getData("text/plain") || draggingId;
-    setDragOverZone(null);
-    setDraggingId(null);
-    if (!moduleId) return;
+  useEffect(() => {
+    if (!dragState) return;
 
-    const isCurrentlyEnabled = enabledSet.has(moduleId);
-    if (targetZone === "active" && !isCurrentlyEnabled) {
-      void handleSetEnabled(moduleId, true);
-    } else if (targetZone === "available" && isCurrentlyEnabled) {
-      void handleSetEnabled(moduleId, false);
+    function onPointerMove(e: PointerEvent) {
+      const curr = dragStateRef.current;
+      if (!curr) return;
+      const dx = e.clientX - curr.startX;
+      const dy = e.clientY - curr.startY;
+      const active = curr.active || Math.hypot(dx, dy) >= 6;
+      const next: PointerDragState = {
+        ...curr,
+        x: e.clientX,
+        y: e.clientY,
+        active,
+      };
+      setDragState(next);
+      if (active) {
+        setDragOverZone(detectZone(e.clientX, e.clientY));
+      }
     }
+
+    function onPointerUp(e: PointerEvent) {
+      const curr = dragStateRef.current;
+      const zone = curr?.active ? detectZone(e.clientX, e.clientY) : null;
+      setDragState(null);
+      setDragOverZone(null);
+
+      if (curr?.active && zone) {
+        const isCurrentlyEnabled = enabledModuleIds.includes(curr.moduleId);
+        if (zone === "active" && !isCurrentlyEnabled) {
+          void handleSetEnabled(curr.moduleId, true);
+        } else if (zone === "available" && isCurrentlyEnabled) {
+          void handleSetEnabled(curr.moduleId, false);
+        }
+      }
+    }
+
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerUp);
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
+    };
+  }, [Boolean(dragState), enabledModuleIds]);
+
+  function handlePointerDown(e: React.PointerEvent, moduleId: string) {
+    if (e.button !== 0 || busyId === moduleId) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, a, input, select, textarea")) return;
+    setDragState({
+      moduleId,
+      startX: e.clientX,
+      startY: e.clientY,
+      x: e.clientX,
+      y: e.clientY,
+      active: false,
+    });
   }
 
   function renderModuleCard(mod: LegeRokModule, isActive: boolean) {
@@ -61,14 +138,9 @@ export function ModulesView({
     return (
       <Card
         key={mod.id}
-        draggable={!isBusy}
-        onDragStart={(e) => handleDragStart(e, mod.id)}
-        onDragEnd={() => {
-          setDraggingId(null);
-          setDragOverZone(null);
-        }}
-        className={`cursor-grab active:cursor-grabbing transition-all ${
-          draggingId === mod.id ? "opacity-50 scale-[0.98]" : "hover:ring-primary/40"
+        onPointerDown={(e) => handlePointerDown(e, mod.id)}
+        className={`select-none cursor-grab active:cursor-grabbing transition-all ${
+          draggingId === mod.id ? "opacity-40 scale-[0.98]" : "hover:ring-primary/40"
         }`}
       >
         <CardHeader className="pb-2">
@@ -91,7 +163,7 @@ export function ModulesView({
         </CardHeader>
         <CardContent className="space-y-4">
           <p className="text-sm text-muted-foreground">{mod.description}</p>
-          <div className="flex items-center justify-between gap-2 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             {isActive ? (
               <>
                 <Button size="sm" onClick={() => onOpenModule(mod.id)}>
@@ -125,7 +197,7 @@ export function ModulesView({
   }
 
   return (
-    <div className="p-8 max-w-5xl mx-auto space-y-6">
+    <div className={embedded ? "space-y-6" : "p-8 max-w-5xl mx-auto space-y-6"}>
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Modules</h1>
         <p className="text-sm text-muted-foreground mt-1">
@@ -133,78 +205,102 @@ export function ModulesView({
         </p>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* Available Modules */}
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDragOverZone("available");
-          }}
-          onDragLeave={() => setDragOverZone(null)}
-          onDrop={(e) => handleDrop(e, "available")}
-          className={`rounded-2xl border-2 border-dashed p-5 space-y-4 min-h-[320px] transition-colors ${
-            dragOverZone === "available"
-              ? "border-primary bg-primary/5"
-              : "border-border bg-muted/20"
-          }`}
-        >
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-medium text-muted-foreground uppercase tracking-wider">
-              Available Modules
-            </h2>
-            <span className="text-xs text-muted-foreground">
-              {availableModules.length}
-            </span>
+      <div className="overflow-x-auto pb-1">
+        <div className="grid grid-cols-1 md:grid-cols-[repeat(2,minmax(290px,1fr))] gap-6 items-start">
+          {/* Available Modules */}
+          <div
+            ref={availableZoneRef}
+            className={`rounded-2xl border-2 border-dashed p-5 transition-colors ${
+              availableModules.length === 0
+                ? "aspect-square max-w-[340px] w-full flex flex-col"
+                : "space-y-4 min-h-[260px]"
+            } ${
+              dragOverZone === "available"
+                ? "border-primary bg-primary/5"
+                : "border-border bg-muted/20"
+            }`}
+          >
+            <div className="flex items-center justify-between shrink-0">
+              <h2 className="text-sm font-medium text-muted-foreground uppercase tracking-wider">
+                Available Modules
+              </h2>
+              <span className="text-xs text-muted-foreground">
+                {availableModules.length}
+              </span>
+            </div>
+
+            {availableModules.length === 0 ? (
+              <div className="flex-1 flex flex-col items-center justify-center text-center text-sm text-muted-foreground px-3">
+                <Sparkles className="size-6 mb-2 opacity-50" />
+                All available modules are plugged in.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {availableModules.map((mod) => renderModuleCard(mod, false))}
+              </div>
+            )}
           </div>
 
-          {availableModules.length === 0 ? (
-            <div className="flex flex-col items-center justify-center h-48 text-center text-sm text-muted-foreground">
-              <Sparkles className="size-6 mb-2 opacity-50" />
-              All available modules are plugged in.
+          {/* Active / Plugged-In Dock */}
+          <div
+            ref={activeZoneRef}
+            className={`rounded-2xl border-2 border-dashed p-5 space-y-4 min-h-[320px] min-w-0 flex flex-col transition-colors ${
+              dragOverZone === "active"
+                ? "border-primary bg-primary/10"
+                : "border-primary/30 bg-card"
+            }`}
+          >
+            <div className="flex items-center justify-between shrink-0">
+              <h2 className="text-sm font-medium text-primary uppercase tracking-wider flex items-center gap-1.5">
+                <Plug className="size-3.5" />
+                Plugged-In Modules
+              </h2>
+              <span className="text-xs text-muted-foreground">
+                {activeModules.length}
+              </span>
             </div>
-          ) : (
-            <div className="space-y-3">
-              {availableModules.map((mod) => renderModuleCard(mod, false))}
-            </div>
-          )}
-        </div>
 
-        {/* Active / Plugged-In Dock */}
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDragOverZone("active");
-          }}
-          onDragLeave={() => setDragOverZone(null)}
-          onDrop={(e) => handleDrop(e, "active")}
-          className={`rounded-2xl border-2 border-dashed p-5 space-y-4 min-h-[320px] transition-colors ${
-            dragOverZone === "active"
-              ? "border-primary bg-primary/10"
-              : "border-primary/30 bg-card"
-          }`}
-        >
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-medium text-primary uppercase tracking-wider flex items-center gap-1.5">
-              <Plug className="size-3.5" />
-              Plugged-In Modules
-            </h2>
-            <span className="text-xs text-muted-foreground">
-              {activeModules.length}
-            </span>
+            {activeModules.length === 0 ? (
+              <div className="flex-1 flex flex-col items-center justify-center text-center text-sm text-muted-foreground px-3">
+                <Plug className="size-6 mb-2 opacity-40" />
+                Drag a module here to plug it in and add it to your sidebar.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {activeModules.map((mod) => renderModuleCard(mod, true))}
+                {availableModules.length > 0 && (
+                  <div
+                    className={`rounded-xl border-2 border-dashed px-4 py-6 flex flex-col items-center justify-center text-center text-xs transition-colors ${
+                      dragOverZone === "active"
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-border/80 bg-muted/20 text-muted-foreground"
+                    }`}
+                  >
+                    <Plug className="size-4 mb-1.5 opacity-60" />
+                    <span>Drop a module here to plug in</span>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
-
-          {activeModules.length === 0 ? (
-            <div className="flex flex-col items-center justify-center h-48 text-center text-sm text-muted-foreground">
-              <Plug className="size-6 mb-2 opacity-40" />
-              Drag a module here to plug it in and add it to your sidebar.
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {activeModules.map((mod) => renderModuleCard(mod, true))}
-            </div>
-          )}
         </div>
       </div>
+
+      {dragState?.active &&
+        draggedModule &&
+        createPortal(
+          <div
+            style={{
+              left: dragState.x + 12,
+              top: dragState.y + 12,
+            }}
+            className="fixed z-[100] pointer-events-none rounded-xl border bg-popover/95 px-3.5 py-2 shadow-lg backdrop-blur-sm flex items-center gap-2 text-sm font-medium text-popover-foreground"
+          >
+            <GripVertical className="size-3.5 text-muted-foreground" />
+            <span>{draggedModule.name}</span>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

@@ -10,8 +10,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Tooltip } from "@/components/ui/tooltip";
+import type { SettingsTab } from "@/components/settings/SettingsModal";
 import {
   FileSpreadsheet,
+  Home,
   LayoutGrid,
   MoreVertical,
   PanelLeftClose,
@@ -19,6 +21,7 @@ import {
   Pencil,
   Plug,
   Plus,
+  Settings as SettingsIcon,
   Table2,
   Trash2,
   X,
@@ -39,6 +42,7 @@ interface SidebarProps {
   onNavigate: (route: ActiveRoute) => void;
   onOpenCreateBoard: () => void;
   onOpenImport: () => void;
+  onOpenSettings: (tab?: SettingsTab) => void;
   onBoardsChanged: () => Promise<void>;
 }
 
@@ -49,6 +53,7 @@ export function Sidebar({
   onNavigate,
   onOpenCreateBoard,
   onOpenImport,
+  onOpenSettings,
   onBoardsChanged,
 }: SidebarProps) {
   const [collapsed, setCollapsed] = useState<boolean>(() => {
@@ -188,28 +193,49 @@ export function Sidebar({
 
         {/* Navigation */}
         <div
-          className={`flex-1 overflow-y-auto overflow-x-hidden space-y-6 ${
+          className={`flex-1 overflow-y-auto overflow-x-hidden space-y-5 ${
             collapsed ? "p-2" : "p-3"
           }`}
         >
+          {/* Home */}
+          <Tooltip content={collapsed ? "Home" : null} side="right">
+            <button
+              type="button"
+              onClick={() => onNavigate({ type: "home" })}
+              aria-label="Home"
+              className={`w-full flex items-center ${
+                collapsed ? "justify-center px-0 py-2" : "gap-2 px-2.5 py-1.5"
+              } rounded-lg text-sm transition-colors ${
+                route.type === "home"
+                  ? "bg-sidebar-accent text-sidebar-accent-foreground font-medium"
+                  : "hover:bg-sidebar-accent/60 text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <Home className="size-4 shrink-0" />
+              {!collapsed && <span className="truncate">Home</span>}
+            </button>
+          </Tooltip>
+
           {/* Boards */}
           <div className="space-y-1.5">
             {collapsed ? (
-              <div className="flex justify-center">
+              <div className="flex justify-center pt-2 border-t border-sidebar-border/70">
                 <Tooltip content="Create new board" side="right">
                   <button
                     type="button"
                     onClick={onOpenCreateBoard}
                     aria-label="Create new board"
-                    className="p-2 rounded-lg hover:bg-sidebar-accent text-muted-foreground hover:text-foreground transition-colors"
+                    className="group/sec p-2 rounded-lg hover:bg-sidebar-accent text-muted-foreground hover:text-foreground transition-colors"
                   >
-                    <Plus className="size-4" />
+                    <LayoutGrid className="size-4 group-hover/sec:hidden" />
+                    <Plus className="size-4 hidden group-hover/sec:block" />
                   </button>
                 </Tooltip>
               </div>
             ) : (
               <div className="flex items-center justify-between px-2">
-                <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                  <LayoutGrid className="size-3.5 text-muted-foreground shrink-0" />
                   Boards
                 </span>
                 <Tooltip content="Create new board" side="bottom">
@@ -224,23 +250,6 @@ export function Sidebar({
                 </Tooltip>
               </div>
             )}
-
-            <Tooltip content={collapsed ? "All Boards" : null} side="right">
-              <button
-                type="button"
-                onClick={() => onNavigate({ type: "home" })}
-                className={`w-full flex items-center ${
-                  collapsed ? "justify-center px-0 py-2" : "gap-2 px-2.5 py-1.5"
-                } rounded-lg text-sm transition-colors ${
-                  route.type === "home"
-                    ? "bg-sidebar-accent text-sidebar-accent-foreground font-medium"
-                    : "hover:bg-sidebar-accent/60 text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                <LayoutGrid className="size-4 shrink-0" />
-                {!collapsed && <span className="truncate">All Boards</span>}
-              </button>
-            </Tooltip>
 
             {boards.map((board) => {
               const isActive =
@@ -335,105 +344,94 @@ export function Sidebar({
           </div>
 
           {/* Active Modules */}
-          {activeModules.length > 0 && (
-            <div className="space-y-1.5">
-              {collapsed ? (
-                <div className="flex justify-center pt-2 border-t border-sidebar-border/70">
-                  <Tooltip content="Installed Modules" side="right">
-                    <span className="p-1.5 text-muted-foreground">
-                      <Plug className="size-3.5" />
-                    </span>
-                  </Tooltip>
-                </div>
-              ) : (
-                <div className="flex items-center gap-1.5 px-2">
-                  <Plug className="size-3.5 text-muted-foreground shrink-0" />
-                  <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                    Modules
-                  </span>
-                </div>
-              )}
-
-              {activeModules.map((mod) => {
-                const isActive =
-                  route.type === "module" && route.moduleId === mod.id;
-                const ModIcon = mod.icon ?? Plug;
-                return (
-                  <Tooltip
-                    key={mod.id}
-                    content={collapsed ? mod.navLabel : null}
-                    side="right"
+          <div className="space-y-1.5">
+            {collapsed ? (
+              <div className="flex justify-center pt-2 border-t border-sidebar-border/70">
+                <Tooltip content="Manage modules" side="right">
+                  <button
+                    type="button"
+                    onClick={() => onOpenSettings("modules")}
+                    aria-label="Manage modules"
+                    className="group/sec p-2 rounded-lg hover:bg-sidebar-accent text-muted-foreground hover:text-foreground transition-colors"
                   >
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onNavigate({ type: "module", moduleId: mod.id })
-                      }
-                      aria-label={mod.navLabel}
-                      className={`w-full flex items-center ${
-                        collapsed
-                          ? "justify-center px-0 py-2"
-                          : "gap-2 px-2.5 py-1.5"
-                      } rounded-lg text-sm transition-colors ${
-                        isActive
-                          ? "bg-sidebar-accent text-sidebar-accent-foreground font-medium"
-                          : "hover:bg-sidebar-accent/60 text-sidebar-foreground"
-                      }`}
-                    >
-                      <ModIcon className="size-4 shrink-0 text-primary" />
-                      {!collapsed && (
-                        <span className="truncate">{mod.navLabel}</span>
-                      )}
-                    </button>
-                  </Tooltip>
-                );
-              })}
-            </div>
-          )}
+                    <Plug className="size-4 group-hover/sec:hidden" />
+                    <Plus className="size-4 hidden group-hover/sec:block" />
+                  </button>
+                </Tooltip>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between px-2">
+                <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                  <Plug className="size-3.5 text-muted-foreground shrink-0" />
+                  Modules
+                </span>
+                <Tooltip content="Manage modules" side="bottom">
+                  <button
+                    type="button"
+                    onClick={() => onOpenSettings("modules")}
+                    aria-label="Manage modules"
+                    className="p-1 rounded-md hover:bg-sidebar-accent text-muted-foreground hover:text-foreground"
+                  >
+                    <Plus className="size-3.5" />
+                  </button>
+                </Tooltip>
+              </div>
+            )}
+
+            {activeModules.map((mod) => {
+              const isActive =
+                route.type === "module" && route.moduleId === mod.id;
+              const ModIcon = mod.icon ?? Plug;
+              return (
+                <Tooltip
+                  key={mod.id}
+                  content={collapsed ? mod.navLabel : null}
+                  side="right"
+                >
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onNavigate({ type: "module", moduleId: mod.id })
+                    }
+                    aria-label={mod.navLabel}
+                    className={`w-full flex items-center ${
+                      collapsed
+                        ? "justify-center px-0 py-2"
+                        : "gap-2 px-2.5 py-1.5"
+                    } rounded-lg text-sm transition-colors ${
+                      isActive
+                        ? "bg-sidebar-accent text-sidebar-accent-foreground font-medium"
+                        : "hover:bg-sidebar-accent/60 text-sidebar-foreground"
+                    }`}
+                  >
+                    <ModIcon className="size-4 shrink-0 text-primary" />
+                    {!collapsed && (
+                      <span className="truncate">{mod.navLabel}</span>
+                    )}
+                  </button>
+                </Tooltip>
+              );
+            })}
+          </div>
         </div>
 
-        {/* Footer: Modules Dock */}
+        {/* Footer: Settings */}
         <div
           className={`border-t border-sidebar-border ${
             collapsed ? "p-2" : "p-3"
           }`}
         >
-          <Tooltip
-            content={
-              collapsed
-                ? activeModules.length > 0
-                  ? `Modules (${activeModules.length})`
-                  : "Modules"
-                : null
-            }
-            side="right"
-          >
+          <Tooltip content={collapsed ? "Settings" : null} side="right">
             <button
               type="button"
-              onClick={() => onNavigate({ type: "modules" })}
-              aria-label="Modules"
-              className={`relative w-full flex items-center ${
-                collapsed ? "justify-center px-0 py-2" : "justify-between px-2.5 py-2"
-              } rounded-lg text-sm transition-colors ${
-                route.type === "modules"
-                  ? "bg-sidebar-accent text-sidebar-accent-foreground font-medium"
-                  : "hover:bg-sidebar-accent/60 text-muted-foreground hover:text-foreground"
-              }`}
+              onClick={() => onOpenSettings("appearance")}
+              aria-label="Settings"
+              className={`w-full flex items-center ${
+                collapsed ? "justify-center px-0 py-2" : "gap-2 px-2.5 py-2"
+              } rounded-lg text-sm transition-colors hover:bg-sidebar-accent/60 text-muted-foreground hover:text-foreground`}
             >
-              <span className="flex items-center gap-2">
-                <Plug className="size-4 shrink-0" />
-                {!collapsed && <span>Modules</span>}
-              </span>
-              {!collapsed && activeModules.length > 0 && (
-                <span className="text-xs px-1.5 py-0.5 rounded-full bg-primary/15 text-primary">
-                  {activeModules.length}
-                </span>
-              )}
-              {collapsed && activeModules.length > 0 && (
-                <span className="absolute top-1 right-2 min-w-[14px] h-[14px] px-0.5 rounded-full bg-primary text-primary-foreground text-[9px] font-semibold flex items-center justify-center leading-none">
-                  {activeModules.length}
-                </span>
-              )}
+              <SettingsIcon className="size-4 shrink-0" />
+              {!collapsed && <span>Settings</span>}
             </button>
           </Tooltip>
         </div>

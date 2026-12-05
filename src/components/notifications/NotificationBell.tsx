@@ -35,7 +35,7 @@ function formatRelativeTime(iso: string): string {
 function TypeIcon({ type }: { type: NotificationType }) {
   switch (type) {
     case "success":
-      return <CheckCircle2 className="size-4 text-emerald-600 shrink-0 mt-0.5" />;
+      return <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />;
     case "warning":
       return <AlertTriangle className="size-4 text-amber-500 shrink-0 mt-0.5" />;
     case "error":
