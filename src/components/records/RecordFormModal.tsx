@@ -11,6 +11,7 @@ import {
 } from "@/lib/rules/formRules";
 import type { AnyRule } from "@/lib/rules/types";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
@@ -307,12 +308,10 @@ export function RecordFormModal({
       case "checkbox":
         return (
           <label className="flex items-center gap-2 text-sm cursor-pointer select-none pt-1">
-            <input
+            <Checkbox
               id={`rec-${field.key}`}
-              type="checkbox"
               checked={Boolean(val)}
               onChange={(e) => setValue(field.key, e.target.checked)}
-              className="size-4 rounded border-input"
             />
             <span>Yes</span>
           </label>

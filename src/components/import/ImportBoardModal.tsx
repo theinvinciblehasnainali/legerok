@@ -11,6 +11,7 @@ import {
   type ParsedSpreadsheet,
 } from "@/lib/spreadsheet";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -207,13 +208,11 @@ export function ImportBoardModal({
                       key={col.index}
                       className="flex items-center gap-3 p-2.5 text-sm"
                     >
-                      <input
-                        type="checkbox"
+                      <Checkbox
                         checked={col.include}
                         onChange={(e) =>
                           updateColumn(idx, { include: e.target.checked })
                         }
-                        className="size-4 rounded border-input"
                       />
                       <Input
                         value={col.fieldName}

@@ -213,7 +213,7 @@ export function RecordsTable({
                         variant="ghost"
                         size="icon-xs"
                         onClick={() => onEdit(record)}
-                        title="Edit record"
+                        tooltip="Edit record"
                       >
                         <Pencil className="size-3.5" />
                       </Button>
@@ -222,7 +222,7 @@ export function RecordsTable({
                           variant="ghost"
                           size="icon-xs"
                           onClick={() => onToggleArchive(record)}
-                          title={
+                          tooltip={
                             record.archived_at
                               ? "Unarchive record"
                               : "Archive record"
@@ -236,10 +236,10 @@ export function RecordsTable({
                         </Button>
                       )}
                       <Button
-                        variant="destructive"
+                        variant="destructive-ghost"
                         size="icon-xs"
                         onClick={() => onDelete(record)}
-                        title="Delete record"
+                        tooltip="Delete record"
                       >
                         <Trash2 className="size-3.5" />
                       </Button>

@@ -8,6 +8,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   CardContent,
   CardDescription,
@@ -314,9 +315,7 @@ export function FormatPanel({
             />
 
             <label className="flex items-center gap-2 text-sm cursor-pointer">
-              <input
-                type="checkbox"
-                className="size-4 rounded border-input"
+              <Checkbox
                 checked={draft.enabled}
                 onChange={(e) =>
                   setDraft({ ...draft, enabled: e.target.checked })
@@ -399,9 +398,8 @@ export function FormatPanel({
                       </div>
                       <div className="flex items-center gap-0.5 shrink-0">
                         <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer pr-1">
-                          <input
-                            type="checkbox"
-                            className="size-3.5 rounded border-input"
+                          <Checkbox
+                            size="sm"
                             checked={rule.enabled}
                             onChange={() => void handleToggle(rule)}
                           />
@@ -410,7 +408,7 @@ export function FormatPanel({
                         <Button
                           variant="ghost"
                           size="icon-xs"
-                          title="Move up (higher priority)"
+                          tooltip="Move up (higher priority)"
                           disabled={index === 0}
                           onClick={() => void handleMove(index, -1)}
                         >
@@ -419,7 +417,7 @@ export function FormatPanel({
                         <Button
                           variant="ghost"
                           size="icon-xs"
-                          title="Move down"
+                          tooltip="Move down"
                           disabled={index === formats.length - 1}
                           onClick={() => void handleMove(index, 1)}
                         >
@@ -428,15 +426,15 @@ export function FormatPanel({
                         <Button
                           variant="ghost"
                           size="icon-xs"
-                          title="Edit rule"
+                          tooltip="Edit rule"
                           onClick={() => startEdit(rule)}
                         >
                           <Pencil className="size-3.5" />
                         </Button>
                         <Button
-                          variant="destructive"
+                          variant="destructive-ghost"
                           size="icon-xs"
-                          title="Delete rule"
+                          tooltip="Delete rule"
                           onClick={() => setConfirmDelete(rule)}
                         >
                           <Trash2 className="size-3.5" />

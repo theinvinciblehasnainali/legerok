@@ -8,6 +8,7 @@ import {
   updateField,
 } from "@/lib/fields";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -183,7 +184,7 @@ export function FieldManagerModal({
                         size="icon-xs"
                         disabled={idx === 0}
                         onClick={() => void handleMove(idx, -1)}
-                        title="Move up"
+                        tooltip="Move up"
                       >
                         <ArrowUp className="size-3.5" />
                       </Button>
@@ -193,7 +194,7 @@ export function FieldManagerModal({
                         size="icon-xs"
                         disabled={idx === fields.length - 1}
                         onClick={() => void handleMove(idx, 1)}
-                        title="Move down"
+                        tooltip="Move down"
                       >
                         <ArrowDown className="size-3.5" />
                       </Button>
@@ -202,16 +203,16 @@ export function FieldManagerModal({
                         variant="ghost"
                         size="icon-xs"
                         onClick={() => startEdit(field)}
-                        title="Edit field"
+                        tooltip="Edit field"
                       >
                         <Pencil className="size-3.5" />
                       </Button>
                       <Button
                         type="button"
-                        variant="destructive"
+                        variant="destructive-ghost"
                         size="icon-xs"
                         onClick={() => setConfirmDelete(field)}
-                        title="Delete field"
+                        tooltip="Delete field"
                       >
                         <Trash2 className="size-3.5" />
                       </Button>
@@ -280,11 +281,9 @@ export function FieldManagerModal({
             )}
 
             <label className="flex items-center gap-2 text-sm cursor-pointer select-none">
-              <input
-                type="checkbox"
+              <Checkbox
                 checked={required}
                 onChange={(e) => setRequired(e.target.checked)}
-                className="rounded border-input"
               />
               Required field
             </label>

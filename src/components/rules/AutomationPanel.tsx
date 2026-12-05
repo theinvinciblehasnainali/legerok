@@ -15,6 +15,7 @@ import type { Board, Field } from "@/types";
 import { getBoards } from "@/lib/boards";
 import { parseFieldOptions } from "@/lib/fields";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   CardContent,
   CardDescription,
@@ -1201,9 +1202,7 @@ export function AutomationPanel({
             />
 
             <label className="flex items-center gap-2 text-sm cursor-pointer">
-              <input
-                type="checkbox"
-                className="size-4 rounded border-input"
+              <Checkbox
                 checked={draft.enabled}
                 onChange={(e) =>
                   setDraft({ ...draft, enabled: e.target.checked })
@@ -1295,9 +1294,8 @@ export function AutomationPanel({
                       </div>
                       <div className="flex items-center gap-0.5 shrink-0">
                         <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer pr-1">
-                          <input
-                            type="checkbox"
-                            className="size-3.5 rounded border-input"
+                          <Checkbox
+                            size="sm"
                             checked={rule.enabled}
                             onChange={() => void handleToggle(rule)}
                           />
@@ -1306,7 +1304,7 @@ export function AutomationPanel({
                         <Button
                           variant="ghost"
                           size="icon-xs"
-                          title="Run now on active records"
+                          tooltip="Run now on active records"
                           disabled={runningId === rule.id}
                           onClick={() => void handleRunNow(rule)}
                         >
@@ -1315,7 +1313,7 @@ export function AutomationPanel({
                         <Button
                           variant="ghost"
                           size="icon-xs"
-                          title="Move up"
+                          tooltip="Move up"
                           disabled={index === 0}
                           onClick={() => void handleMove(index, -1)}
                         >
@@ -1324,7 +1322,7 @@ export function AutomationPanel({
                         <Button
                           variant="ghost"
                           size="icon-xs"
-                          title="Move down"
+                          tooltip="Move down"
                           disabled={index === automations.length - 1}
                           onClick={() => void handleMove(index, 1)}
                         >
@@ -1333,15 +1331,15 @@ export function AutomationPanel({
                         <Button
                           variant="ghost"
                           size="icon-xs"
-                          title="Edit automation"
+                          tooltip="Edit automation"
                           onClick={() => startEdit(rule)}
                         >
                           <Pencil className="size-3.5" />
                         </Button>
                         <Button
-                          variant="destructive"
+                          variant="destructive-ghost"
                           size="icon-xs"
-                          title="Delete automation"
+                          tooltip="Delete automation"
                           onClick={() => setConfirmDelete(rule)}
                         >
                           <Trash2 className="size-3.5" />

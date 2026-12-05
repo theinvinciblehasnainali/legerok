@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { ProviderGuide } from "../guides";
 import { Button } from "@/components/ui/button";
+import { Tooltip } from "@/components/ui/tooltip";
 import {
   Card,
   CardContent,
@@ -131,7 +132,7 @@ export function ProviderGuideModal({
               size="icon-sm"
               disabled={stepIndex === 0}
               onClick={() => setStepIndex((i) => Math.max(0, i - 1))}
-              title="Previous step"
+              tooltip="Previous step"
               className="shrink-0"
             >
               <ChevronLeft className="size-4" />
@@ -181,33 +182,38 @@ export function ProviderGuideModal({
                     className="w-full h-full object-contain bg-black"
                   />
 
-                  <button
-                    type="button"
-                    onClick={handleTogglePlayback}
-                    title={
+                  <Tooltip
+                    content={
                       playbackState === "playing"
                         ? "Pause"
                         : playbackState === "ended"
                           ? "Replay"
                           : "Play"
                     }
-                    aria-label={
-                      playbackState === "playing"
-                        ? "Pause video"
-                        : playbackState === "ended"
-                          ? "Replay video"
-                          : "Play video"
-                    }
-                    className="absolute bottom-3 right-3 size-9 rounded-full bg-black/70 hover:bg-black/85 text-white flex items-center justify-center shadow-md backdrop-blur-sm transition-colors"
+                    side="top"
+                    className="absolute bottom-3 right-3"
                   >
-                    {playbackState === "playing" ? (
-                      <Pause className="size-4" />
-                    ) : playbackState === "ended" ? (
-                      <RotateCcw className="size-4" />
-                    ) : (
-                      <Play className="size-4 ml-0.5" />
-                    )}
-                  </button>
+                    <button
+                      type="button"
+                      onClick={handleTogglePlayback}
+                      aria-label={
+                        playbackState === "playing"
+                          ? "Pause video"
+                          : playbackState === "ended"
+                            ? "Replay video"
+                            : "Play video"
+                      }
+                      className="size-9 rounded-full bg-black/70 hover:bg-black/85 text-white flex items-center justify-center shadow-md backdrop-blur-sm transition-colors"
+                    >
+                      {playbackState === "playing" ? (
+                        <Pause className="size-4" />
+                      ) : playbackState === "ended" ? (
+                        <RotateCcw className="size-4" />
+                      ) : (
+                        <Play className="size-4 ml-0.5" />
+                      )}
+                    </button>
+                  </Tooltip>
                 </>
               )}
             </div>
@@ -220,7 +226,7 @@ export function ProviderGuideModal({
               onClick={() =>
                 setStepIndex((i) => Math.min(totalSteps - 1, i + 1))
               }
-              title="Next step"
+              tooltip="Next step"
               className="shrink-0"
             >
               <ChevronRight className="size-4" />

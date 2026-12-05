@@ -198,7 +198,7 @@ export function OutboxView({ mailbox, queue, onChanged }: OutboxViewProps) {
                         )}
                       <Button
                         size="icon-xs"
-                        variant="destructive"
+                        variant="destructive-ghost"
                         onClick={async () => {
                           await deleteQueueItem(item.id);
                           await onChanged();

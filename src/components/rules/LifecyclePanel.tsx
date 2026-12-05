@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Archive, Pencil, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   CardContent,
   CardDescription,
@@ -251,9 +252,7 @@ export function LifecyclePanel({
 
             {draft.config.action === "archive" && (
               <label className="flex items-center gap-2 text-sm cursor-pointer">
-                <input
-                  type="checkbox"
-                  className="size-4 rounded border-input"
+                <Checkbox
                   checked={draft.config.notifyOnArchive !== false}
                   onChange={(e) =>
                     patchConfig({ notifyOnArchive: e.target.checked })
@@ -273,9 +272,7 @@ export function LifecyclePanel({
             />
 
             <label className="flex items-center gap-2 text-sm cursor-pointer">
-              <input
-                type="checkbox"
-                className="size-4 rounded border-input"
+              <Checkbox
                 checked={draft.enabled}
                 onChange={(e) =>
                   setDraft({ ...draft, enabled: e.target.checked })
@@ -344,9 +341,8 @@ export function LifecyclePanel({
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
                       <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer pr-1">
-                        <input
-                          type="checkbox"
-                          className="size-3.5 rounded border-input"
+                        <Checkbox
+                          size="sm"
                           checked={rule.enabled}
                           onChange={() => void handleToggle(rule)}
                         />
@@ -355,15 +351,15 @@ export function LifecyclePanel({
                       <Button
                         variant="ghost"
                         size="icon-xs"
-                        title="Edit rule"
+                        tooltip="Edit rule"
                         onClick={() => startEdit(rule)}
                       >
                         <Pencil className="size-3.5" />
                       </Button>
                       <Button
-                        variant="destructive"
+                        variant="destructive-ghost"
                         size="icon-xs"
-                        title="Delete rule"
+                        tooltip="Delete rule"
                         onClick={() => setConfirmDelete(rule)}
                       >
                         <Trash2 className="size-3.5" />

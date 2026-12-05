@@ -119,7 +119,7 @@ export function Tooltip({
                     : "translate(-50%, 0)",
             }}
             className={cn(
-              "z-[120] max-w-xs rounded-xl px-3 py-1.5 text-xs font-medium shadow-lg pointer-events-auto",
+              "z-[120] w-max max-w-xs rounded-xl px-3 py-1.5 text-xs font-medium shadow-lg pointer-events-auto",
               variant === "error"
                 ? "bg-destructive text-white"
                 : variant === "warning"

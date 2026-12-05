@@ -149,7 +149,7 @@ export function NotificationBell() {
                   variant="ghost"
                   size="xs"
                   onClick={() => void markAllNotificationsRead()}
-                  title="Mark all as read"
+                  tooltip="Mark all as read"
                 >
                   <CheckCheck className="size-3.5" />
                   Read all
@@ -161,7 +161,7 @@ export function NotificationBell() {
                   variant="ghost"
                   size="xs"
                   onClick={() => void clearAllNotifications()}
-                  title="Clear all notifications"
+                  tooltip="Clear all notifications"
                 >
                   <Trash2 className="size-3.5 text-muted-foreground" />
                   Clear

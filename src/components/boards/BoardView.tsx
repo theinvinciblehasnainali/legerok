@@ -282,7 +282,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
                   setRenameValue(board.name);
                   setIsRenaming(true);
                 }}
-                title="Rename board"
+                tooltip="Rename board"
               >
                 <Pencil className="size-3.5 text-muted-foreground" />
               </Button>

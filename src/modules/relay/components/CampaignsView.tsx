@@ -275,7 +275,7 @@ export function CampaignsView({
                     </p>
                   </div>
                   <Button
-                    variant="destructive"
+                    variant="destructive-ghost"
                     size="icon-xs"
                     onClick={(e) => {
                       e.stopPropagation();
@@ -364,7 +364,7 @@ export function CampaignsView({
                             </p>
                           </div>
                           <Button
-                            variant="destructive"
+                            variant="destructive-ghost"
                             size="icon-xs"
                             onClick={async () => {
                               await deleteSequenceStep(step.id);
