@@ -30,7 +30,7 @@ function Checkbox({
         type="checkbox"
         checked={isChecked}
         disabled={disabled}
-        className="peer sr-only"
+        className="peer absolute inset-0 m-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
         {...props}
       />
       <span

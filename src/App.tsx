@@ -146,6 +146,7 @@ function App() {
         onOpenImport={() => setImportOpen(true)}
         onOpenModule={(moduleId) => navigateTo({ type: "module", moduleId })}
         onOpenSettings={openSettings}
+        onBoardsChanged={refreshBoards}
       />
     );
   }

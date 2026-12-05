@@ -2,25 +2,41 @@ import { useEffect, useMemo, useState } from "react";
 import type { Board } from "@/types";
 import type { LegeRokModule } from "@/sdk/types";
 import type { SettingsTab } from "@/components/settings/SettingsModal";
+import { deleteBoards, duplicateBoards, setBoardsPinned } from "@/lib/boards";
 import { getFields } from "@/lib/fields";
+import { notify } from "@/lib/notifications";
 import { getRecords } from "@/lib/records";
 import { getAllRules } from "@/lib/rules/db";
 import { computeActiveReminders, isReminder } from "@/lib/rules/reminders";
+import { exportBoardsWorkbook } from "@/lib/spreadsheet";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Tooltip } from "@/components/ui/tooltip";
 import {
   ArrowRight,
   BellRing,
+  CheckSquare,
   Clock,
+  Copy,
   FileSpreadsheet,
   LayoutGrid,
+  List,
+  Pin,
+  PinOff,
   Plug,
   Plus,
   Settings,
+  Trash2,
+  Zap,
 } from "lucide-react";
 
 const RECENT_BOARDS_KEY = "legerok:recent-boards:v1";
+const BOARDS_VIEW_KEY = "legerok:home-boards-view:v1";
 const MAX_RECENT_BOARDS = 4;
+
+type BoardsViewMode = "block" | "list";
 
 export function recordBoardVisit(boardId: string): void {
   try {
@@ -46,6 +62,24 @@ function readRecentBoardIds(): string[] {
   }
 }
 
+function readViewMode(): BoardsViewMode {
+  try {
+    return localStorage.getItem(BOARDS_VIEW_KEY) === "list" ? "list" : "block";
+  } catch {
+    return "block";
+  }
+}
+
+function formatShortDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
 interface AttentionItem {
   board: Board;
   count: number;
@@ -60,6 +94,7 @@ interface BoardListProps {
   onOpenImport: () => void;
   onOpenModule: (moduleId: string) => void;
   onOpenSettings: (tab?: SettingsTab) => void;
+  onBoardsChanged: () => Promise<void>;
 }
 
 export function BoardList({
@@ -71,8 +106,14 @@ export function BoardList({
   onOpenImport,
   onOpenModule,
   onOpenSettings,
+  onBoardsChanged,
 }: BoardListProps) {
   const [attentionItems, setAttentionItems] = useState<AttentionItem[]>([]);
+  const [viewMode, setViewMode] = useState<BoardsViewMode>(readViewMode);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [busyAction, setBusyAction] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   const recentBoards = useMemo(() => {
     const recentIds = readRecentBoardIds();
@@ -80,6 +121,15 @@ export function BoardList({
     return recentIds
       .map((id) => byId.get(id))
       .filter((b): b is Board => Boolean(b));
+  }, [boards]);
+
+  // Prune selected IDs when boards change
+  useEffect(() => {
+    const valid = new Set(boards.map((b) => b.id));
+    setSelectedIds((prev) => {
+      const next = new Set(Array.from(prev).filter((id) => valid.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
   }, [boards]);
 
   useEffect(() => {
@@ -130,6 +180,137 @@ export function BoardList({
     };
   }, [boards]);
 
+  function handleChangeView(mode: BoardsViewMode) {
+    setViewMode(mode);
+    try {
+      localStorage.setItem(BOARDS_VIEW_KEY, mode);
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  function toggleSelectMode() {
+    setSelectMode((prev) => {
+      if (prev) setSelectedIds(new Set());
+      return !prev;
+    });
+  }
+
+  function toggleSelected(boardId: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(boardId)) next.delete(boardId);
+      else next.add(boardId);
+      return next;
+    });
+  }
+
+  function toggleSelectAll() {
+    if (selectedIds.size === boards.length) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(boards.map((b) => b.id)));
+    }
+  }
+
+  const selectedBoards = useMemo(
+    () => boards.filter((b) => selectedIds.has(b.id)),
+    [boards, selectedIds]
+  );
+  const allSelectedPinned =
+    selectedBoards.length > 0 && selectedBoards.every((b) => Boolean(b.pinned));
+
+  async function handleBulkPin() {
+    if (selectedIds.size === 0) return;
+    setBusyAction(true);
+    try {
+      const nextPinned = !allSelectedPinned;
+      await setBoardsPinned(Array.from(selectedIds), nextPinned);
+      await onBoardsChanged();
+      notify.success(
+        nextPinned ? "Boards pinned" : "Boards unpinned",
+        `${selectedIds.size} ${selectedIds.size === 1 ? "board" : "boards"} updated.`
+      );
+    } catch (err) {
+      console.error("Failed to update pinned boards:", err);
+      notify.error("Pin failed", String(err));
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  async function handleBulkDuplicate() {
+    if (selectedIds.size === 0) return;
+    setBusyAction(true);
+    try {
+      const created = await duplicateBoards(Array.from(selectedIds));
+      await onBoardsChanged();
+      setSelectedIds(new Set());
+      setSelectMode(false);
+      notify.success(
+        "Boards duplicated",
+        `Created ${created.length} ${created.length === 1 ? "copy" : "copies"}.`
+      );
+    } catch (err) {
+      console.error("Failed to duplicate boards:", err);
+      notify.error("Duplicate failed", String(err));
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  async function handleBulkExport() {
+    if (selectedBoards.length === 0) return;
+    setBusyAction(true);
+    try {
+      const items = await Promise.all(
+        selectedBoards.map(async (board) => {
+          const [fields, records] = await Promise.all([
+            getFields(board.id),
+            getRecords(board.id),
+          ]);
+          return {
+            boardName: board.name,
+            fields,
+            records: records.filter((r) => !r.archived_at),
+          };
+        })
+      );
+      exportBoardsWorkbook(items);
+      notify.success(
+        "Excel exported",
+        `Exported ${items.length} ${items.length === 1 ? "board" : "boards"} to legerok-boards-export.xlsx.`
+      );
+    } catch (err) {
+      console.error("Failed to export boards:", err);
+      notify.error("Export failed", String(err));
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
+  async function handleConfirmBulkDelete() {
+    if (selectedIds.size === 0) return;
+    setBusyAction(true);
+    setConfirmDeleteOpen(false);
+    const count = selectedIds.size;
+    try {
+      await deleteBoards(Array.from(selectedIds));
+      await onBoardsChanged();
+      setSelectedIds(new Set());
+      setSelectMode(false);
+      notify.success(
+        "Boards deleted",
+        `Deleted ${count} ${count === 1 ? "board" : "boards"}.`
+      );
+    } catch (err) {
+      console.error("Failed to delete boards:", err);
+      notify.error("Delete failed", String(err));
+    } finally {
+      setBusyAction(false);
+    }
+  }
+
   const totalAttention = attentionItems.reduce((sum, item) => sum + item.count, 0);
 
   if (loading) {
@@ -141,7 +322,7 @@ export function BoardList({
   }
 
   return (
-    <div className="p-8 max-w-4xl mx-auto space-y-8">
+    <div className="w-full p-6 md:p-8 space-y-8">
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
@@ -198,7 +379,7 @@ export function BoardList({
             <Clock className="size-4" />
             <span>Recently opened</span>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
             {recentBoards.map((board) => (
               <Card
                 key={board.id}
@@ -224,10 +405,128 @@ export function BoardList({
 
       {/* All Boards */}
       <div className="space-y-3">
-        <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
-          <LayoutGrid className="size-4" />
-          <span>All boards ({boards.length})</span>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+            <LayoutGrid className="size-4" />
+            <span>All boards ({boards.length})</span>
+          </div>
+
+          {boards.length > 0 && (
+            <div className="flex items-center gap-2">
+              {/* Block / List View Toggle */}
+              <div className="inline-flex items-center rounded-lg border border-border bg-muted/40 p-0.5">
+                <Tooltip content="Block view" side="top">
+                  <button
+                    type="button"
+                    aria-label="Block view"
+                    onClick={() => handleChangeView("block")}
+                    className={`p-1.5 rounded-md transition-colors ${
+                      viewMode === "block"
+                        ? "bg-background text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    <LayoutGrid className="size-3.5" />
+                  </button>
+                </Tooltip>
+                <Tooltip content="List view" side="top">
+                  <button
+                    type="button"
+                    aria-label="List view"
+                    onClick={() => handleChangeView("list")}
+                    className={`p-1.5 rounded-md transition-colors ${
+                      viewMode === "list"
+                        ? "bg-background text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    <List className="size-3.5" />
+                  </button>
+                </Tooltip>
+              </div>
+
+              {/* Multiselect Toggle */}
+              <Button
+                type="button"
+                variant={selectMode ? "default" : "outline"}
+                size="sm"
+                onClick={toggleSelectMode}
+              >
+                <CheckSquare className="size-3.5" />
+                {selectMode ? "Done" : "Select"}
+              </Button>
+            </div>
+          )}
         </div>
+
+        {/* Bulk Action Bar */}
+        {selectMode && boards.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/30 px-4 py-2.5">
+            <label className="flex items-center gap-2.5 text-sm font-medium cursor-pointer select-none">
+              <Checkbox
+                checked={selectedIds.size === boards.length && boards.length > 0}
+                onChange={toggleSelectAll}
+              />
+              <span>
+                {selectedIds.size > 0
+                  ? `${selectedIds.size} selected`
+                  : "Select all"}
+              </span>
+            </label>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={selectedIds.size === 0 || busyAction}
+                onClick={() => void handleBulkPin()}
+              >
+                {allSelectedPinned ? (
+                  <>
+                    <PinOff className="size-3.5" />
+                    Unpin
+                  </>
+                ) : (
+                  <>
+                    <Pin className="size-3.5" />
+                    Pin
+                  </>
+                )}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={selectedIds.size === 0 || busyAction}
+                onClick={() => void handleBulkDuplicate()}
+              >
+                <Copy className="size-3.5" />
+                Duplicate
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={selectedIds.size === 0 || busyAction}
+                onClick={() => void handleBulkExport()}
+              >
+                <FileSpreadsheet className="size-3.5" />
+                Export Excel
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                disabled={selectedIds.size === 0 || busyAction}
+                onClick={() => setConfirmDeleteOpen(true)}
+              >
+                <Trash2 className="size-3.5" />
+                Delete
+              </Button>
+            </div>
+          </div>
+        )}
 
         {boards.length === 0 ? (
           <Card>
@@ -247,27 +546,104 @@ export function BoardList({
               </div>
             </CardContent>
           </Card>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {boards.map((board) => (
-              <Card
-                key={board.id}
-                className="hover:ring-primary/40 transition-all cursor-pointer"
-                onClick={() => onOpenBoard(board.id)}
-              >
-                <CardContent className="flex items-center justify-between py-4">
-                  <div className="min-w-0">
-                    <p className="font-medium truncate">{board.name}</p>
-                    {board.description && (
-                      <p className="text-sm text-muted-foreground truncate">
-                        {board.description}
-                      </p>
+        ) : viewMode === "block" ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+            {boards.map((board) => {
+              const selected = selectedIds.has(board.id);
+              const isPinned = Boolean(board.pinned);
+              return (
+                <Card
+                  key={board.id}
+                  className={`transition-all cursor-pointer ${
+                    selectMode && selected
+                      ? "border-primary/60 bg-primary/5 ring-1 ring-primary/40"
+                      : "hover:ring-primary/40"
+                  }`}
+                  onClick={() =>
+                    selectMode ? toggleSelected(board.id) : onOpenBoard(board.id)
+                  }
+                >
+                  <CardContent className="flex items-center justify-between gap-3 py-4">
+                    <div className="flex items-center gap-3 min-w-0">
+                      {selectMode && (
+                        <span onClick={(e) => e.stopPropagation()}>
+                          <Checkbox
+                            checked={selected}
+                            onChange={() => toggleSelected(board.id)}
+                          />
+                        </span>
+                      )}
+                      <div className="min-w-0">
+                        <p className="font-medium truncate flex items-center gap-1.5">
+                          <span className="truncate">{board.name}</span>
+                          {isPinned && (
+                            <Pin className="size-3 text-primary shrink-0" />
+                          )}
+                        </p>
+                        {board.description && (
+                          <p className="text-sm text-muted-foreground truncate">
+                            {board.description}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                    {!selectMode && (
+                      <ArrowRight className="size-4 text-muted-foreground shrink-0" />
                     )}
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="rounded-xl border border-border bg-card divide-y divide-border overflow-hidden">
+            {boards.map((board) => {
+              const selected = selectedIds.has(board.id);
+              const isPinned = Boolean(board.pinned);
+              return (
+                <div
+                  key={board.id}
+                  onClick={() =>
+                    selectMode ? toggleSelected(board.id) : onOpenBoard(board.id)
+                  }
+                  className={`flex items-center justify-between gap-4 px-4 py-3 transition-colors cursor-pointer ${
+                    selectMode && selected
+                      ? "bg-primary/5"
+                      : "hover:bg-accent/40"
+                  }`}
+                >
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    {selectMode && (
+                      <span onClick={(e) => e.stopPropagation()}>
+                        <Checkbox
+                          checked={selected}
+                          onChange={() => toggleSelected(board.id)}
+                        />
+                      </span>
+                    )}
+                    <div className="min-w-0 flex-1 flex items-baseline gap-3">
+                      <span className="font-medium text-sm truncate flex items-center gap-1.5 shrink-0 max-w-64">
+                        <span className="truncate">{board.name}</span>
+                        {isPinned && (
+                          <Pin className="size-3 text-primary shrink-0" />
+                        )}
+                      </span>
+                      {board.description && (
+                        <span className="text-xs text-muted-foreground truncate">
+                          {board.description}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                  <ArrowRight className="size-4 text-muted-foreground shrink-0" />
-                </CardContent>
-              </Card>
-            ))}
+                  <div className="flex items-center gap-3 shrink-0 text-xs text-muted-foreground">
+                    <span className="hidden sm:inline">
+                      {formatShortDate(board.updated_at)}
+                    </span>
+                    {!selectMode && <ArrowRight className="size-4" />}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
@@ -275,10 +651,10 @@ export function BoardList({
       {/* Quick Shortcuts */}
       <div className="space-y-3">
         <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
-          <Plug className="size-4" />
+          <Zap className="size-4" />
           <span>Quick shortcuts</span>
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
           {activeModules.map((mod) => {
             const Icon = mod.icon ?? Plug;
             return (
@@ -314,6 +690,16 @@ export function BoardList({
           </Card>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmDeleteOpen}
+        title={`Delete ${selectedIds.size} ${selectedIds.size === 1 ? "board" : "boards"}?`}
+        description="This permanently deletes the selected boards along with all of their fields, records, and rules. This cannot be undone."
+        confirmLabel="Delete"
+        destructive
+        onConfirm={() => void handleConfirmBulkDelete()}
+        onCancel={() => setConfirmDeleteOpen(false)}
+      />
     </div>
   );
 }

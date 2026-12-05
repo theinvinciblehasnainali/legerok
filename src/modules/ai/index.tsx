@@ -190,7 +190,7 @@ function AiAssistantView({ sdk: _sdk }: { sdk: LegeRokSDK }) {
   }
 
   return (
-    <div className="p-6 md:p-8 max-w-4xl mx-auto space-y-6 h-full flex flex-col">
+    <div className="w-full p-6 md:p-8 space-y-6 h-full flex flex-col">
       <div className="flex items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight flex items-center gap-2">

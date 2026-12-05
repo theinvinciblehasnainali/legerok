@@ -32,6 +32,44 @@ export function exportBoard(
   });
 }
 
+export function exportBoardsWorkbook(
+  items: { boardName: string; fields: Field[]; records: RecordItem[] }[]
+): void {
+  const workbook = XLSX.utils.book_new();
+  const usedNames = new Set<string>();
+
+  for (const item of items) {
+    const headers = item.fields.map((f) => f.name);
+    const rows = item.records.map((rec) => {
+      const data = parseRecordData(rec.data);
+      return item.fields.map((field) => {
+        const val = data[field.key];
+        if (val === undefined || val === null) return "";
+        if (Array.isArray(val)) return val.join(", ");
+        if (field.type === "checkbox") return val ? "Yes" : "No";
+        if (field.type === "number" && typeof val === "number") return val;
+        return val;
+      });
+    });
+
+    const worksheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+    const baseName =
+      item.boardName.slice(0, 31).replace(/[\\/?*[\]]/g, "_") || "Board";
+    let sheetName = baseName;
+    let suffix = 2;
+    while (usedNames.has(sheetName.toLowerCase())) {
+      const tag = ` (${suffix++})`;
+      sheetName = `${baseName.slice(0, 31 - tag.length)}${tag}`;
+    }
+    usedNames.add(sheetName.toLowerCase());
+    XLSX.utils.book_append_sheet(workbook, worksheet, sheetName);
+  }
+
+  XLSX.writeFile(workbook, "legerok-boards-export.xlsx", {
+    bookType: "xlsx",
+  });
+}
+
 export interface DetectedColumn {
   index: number;
   header: string;

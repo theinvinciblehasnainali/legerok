@@ -197,7 +197,7 @@ export function ModulesView({
   }
 
   return (
-    <div className={embedded ? "space-y-6" : "p-8 max-w-5xl mx-auto space-y-6"}>
+    <div className={embedded ? "space-y-6" : "w-full p-6 md:p-8 space-y-6"}>
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Modules</h1>
         <p className="text-sm text-muted-foreground mt-1">

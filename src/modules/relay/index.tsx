@@ -80,7 +80,7 @@ function RelayDashboard({ sdk }: { sdk: LegeRokSDK }) {
   ).length;
 
   return (
-    <div className="p-6 md:p-8 max-w-6xl mx-auto space-y-6">
+    <div className="w-full p-6 md:p-8 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">LegeRok Relay</h1>

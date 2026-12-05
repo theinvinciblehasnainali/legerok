@@ -29,6 +29,7 @@ export interface Board {
   created_at: string;
   updated_at: string;
   position: number;
+  pinned?: number;
 }
 
 export interface Field {
