@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Field, FieldValue, RecordData, RecordItem } from "@/types";
+import type { SummaryOp } from "@/lib/boards";
 import { parseFieldOptions } from "@/lib/fields";
 import { parseRecordData } from "@/lib/records";
 import { computeFormLogic } from "@/lib/rules/formRules";
@@ -50,6 +51,8 @@ interface RecordsTableProps {
   selectedIds?: Set<string>;
   onToggleSelect?: (recordId: string) => void;
   onToggleSelectAll?: () => void;
+  columnSummaries?: Record<string, SummaryOp>;
+  onChangeColumnSummary?: (fieldKey: string, op: SummaryOp) => void;
   /** record id -> reminders currently active for that record. */
   reminders: Map<string, ReminderRule[]>;
   /** record id -> conditional formatting for that record. */
@@ -177,6 +180,48 @@ function renderReadOnlyCell(field: Field, data: RecordData) {
   );
 }
 
+function formatSummaryNumber(n: number): string {
+  return Number.isInteger(n)
+    ? n.toLocaleString()
+    : n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+}
+
+function computeSummaryValue(
+  field: Field,
+  records: RecordItem[],
+  op: SummaryOp
+): string {
+  if (op === "none") return "";
+  if (op === "count") return `${records.length}`;
+
+  let filled = 0;
+  const nums: number[] = [];
+  for (const r of records) {
+    const val = parseRecordData(r.data)[field.key];
+    const isEmpty =
+      val === undefined ||
+      val === null ||
+      val === "" ||
+      (Array.isArray(val) && val.length === 0);
+    if (!isEmpty) {
+      filled++;
+      if (typeof val === "number" && !Number.isNaN(val)) {
+        nums.push(val);
+      }
+    }
+  }
+
+  if (op === "filled") return `${filled}`;
+  if (op === "empty") return `${records.length - filled}`;
+  if (nums.length === 0) return "—";
+  if (op === "sum") return formatSummaryNumber(nums.reduce((a, b) => a + b, 0));
+  if (op === "avg")
+    return formatSummaryNumber(nums.reduce((a, b) => a + b, 0) / nums.length);
+  if (op === "min") return formatSummaryNumber(Math.min(...nums));
+  if (op === "max") return formatSummaryNumber(Math.max(...nums));
+  return "";
+}
+
 export function RecordsTable({
   boardId,
   fields,
@@ -192,6 +237,8 @@ export function RecordsTable({
   selectedIds,
   onToggleSelect,
   onToggleSelectAll,
+  columnSummaries = {},
+  onChangeColumnSummary,
   reminders,
   formatting,
 }: RecordsTableProps) {
@@ -725,6 +772,60 @@ export function RecordsTable({
               );
             })}
           </tbody>
+          {onChangeColumnSummary && records.length > 0 && (
+            <tfoot className="sticky bottom-0 z-10 bg-muted/95 backdrop-blur-xs border-t text-xs">
+              <tr>
+                {hasSelection && (
+                  <td className="w-11 px-2 py-2 text-center text-muted-foreground font-semibold">
+                    <Tooltip
+                      content={`Summary (${records.length} visible ${records.length === 1 ? "row" : "rows"})`}
+                      side="top"
+                    >
+                      <span className="cursor-help">Σ</span>
+                    </Tooltip>
+                  </td>
+                )}
+                {fields.map((field) => {
+                  const op: SummaryOp = columnSummaries[field.key] ?? "none";
+                  const summaryOptions: { value: SummaryOp; label: string }[] = [
+                    { value: "none", label: "None" },
+                    { value: "count", label: "Count" },
+                    { value: "filled", label: "Filled" },
+                    { value: "empty", label: "Empty" },
+                    ...(field.type === "number"
+                      ? ([
+                          { value: "sum", label: "Sum" },
+                          { value: "avg", label: "Avg" },
+                          { value: "min", label: "Min" },
+                          { value: "max", label: "Max" },
+                        ] as { value: SummaryOp; label: string }[])
+                      : []),
+                  ];
+                  const computed = computeSummaryValue(field, records, op);
+                  return (
+                    <td key={field.id} className="px-4 py-2 whitespace-nowrap">
+                      <div className="flex items-center gap-2">
+                        <Select
+                          value={op}
+                          onValueChange={(next) =>
+                            onChangeColumnSummary(field.key, next as SummaryOp)
+                          }
+                          options={summaryOptions}
+                          className="h-7 text-[11px] w-24"
+                        />
+                        {op !== "none" && (
+                          <span className="font-semibold text-foreground">
+                            {computed}
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                  );
+                })}
+                <td className="sticky right-0 z-10 bg-muted/95 border-l border-border/60 px-2 py-2" />
+              </tr>
+            </tfoot>
+          )}
         </table>
       </div>
 

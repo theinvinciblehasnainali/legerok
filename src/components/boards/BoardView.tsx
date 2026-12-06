@@ -1,6 +1,14 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Board, Field, FieldValue, RecordData, RecordItem } from "@/types";
-import { getBoard, updateBoard } from "@/lib/boards";
+import {
+  type BoardViewMode,
+  type SummaryOp,
+  EMPTY_FILTER_GROUP,
+  getBoard,
+  getBoardViewState,
+  saveBoardViewState,
+  updateBoard,
+} from "@/lib/boards";
 import { getFields } from "@/lib/fields";
 import { notify } from "@/lib/notifications";
 import {
@@ -22,33 +30,40 @@ import { exportBoard } from "@/lib/spreadsheet";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Tooltip } from "@/components/ui/tooltip";
 import { FieldManagerModal } from "@/components/fields/FieldManagerModal";
 import { RecordFormModal } from "@/components/records/RecordFormModal";
 import { RecordsTable, type SortState } from "@/components/records/RecordsTable";
+import { KanbanView } from "@/components/records/KanbanView";
+import { CalendarView } from "@/components/records/CalendarView";
+import { ConditionBuilder } from "@/components/rules/ConditionBuilder";
 import { RulesModal } from "@/components/rules/RulesModal";
+import { evaluateGroup, getConditionFields } from "@/lib/rules/conditions";
 import { getBoardRules } from "@/lib/rules/db";
-import { computeActiveReminders, isReminder } from "@/lib/rules/reminders";
+import { buildFieldMap, computeActiveReminders, isReminder } from "@/lib/rules/reminders";
 import { computeFormatting, isFormat } from "@/lib/rules/formatting";
 import {
   runLifecycleCheck,
   runReminderCheck,
   runScheduledAutomations,
 } from "@/lib/rules/runner";
-import type { AnyRule } from "@/lib/rules/types";
+import type { AnyRule, ConditionGroup } from "@/lib/rules/types";
 import {
   AlertCircle,
   Archive,
   ArchiveRestore,
   BellRing,
+  CalendarDays,
   Check,
   Columns3,
   Copy,
   Download,
+  Filter,
   Pencil,
   Plus,
   Search,
+  Table2,
   Trash2,
   X,
 } from "lucide-react";
@@ -73,9 +88,17 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
   const [renameValue, setRenameValue] = useState("");
 
   const [search, setSearch] = useState("");
-  const [filterFieldKey, setFilterFieldKey] = useState("");
-  const [filterValue, setFilterValue] = useState("");
+  const [filterGroup, setFilterGroup] =
+    useState<ConditionGroup>(EMPTY_FILTER_GROUP);
+  const [filterBuilderOpen, setFilterBuilderOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<BoardViewMode>("table");
+  const [columnSummaries, setColumnSummaries] = useState<
+    Record<string, SummaryOp>
+  >({});
+  const [kanbanFieldKey, setKanbanFieldKey] = useState("");
+  const [calendarFieldKey, setCalendarFieldKey] = useState("");
   const [sort, setSort] = useState<SortState | null>(null);
+  const hydratedBoardRef = useRef<string | null>(null);
 
   const [fieldModalOpen, setFieldModalOpen] = useState(false);
   const [recordModalOpen, setRecordModalOpen] = useState(false);
@@ -95,16 +118,26 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     if (showLoading) setLoading(true);
     try {
       await Promise.all([runLifecycleCheck(), runScheduledAutomations()]);
-      const [b, f, r, ru] = await Promise.all([
+      const [b, f, r, ru, viewState] = await Promise.all([
         getBoard(boardId),
         getFields(boardId),
         getRecords(boardId),
         getBoardRules(boardId),
+        showLoading ? getBoardViewState(boardId) : Promise.resolve(null),
       ]);
       setBoard(b);
       setFields(f);
       setRecords(r);
       setRules(ru);
+      if (viewState) {
+        setSort(viewState.sort);
+        setFilterGroup(viewState.filterGroup);
+        setViewMode(viewState.viewMode);
+        setColumnSummaries(viewState.columnSummaries ?? {});
+        setKanbanFieldKey(viewState.kanbanFieldKey ?? "");
+        setCalendarFieldKey(viewState.calendarFieldKey ?? "");
+        hydratedBoardRef.current = boardId;
+      }
       setNow(new Date());
     } finally {
       setLoading(false);
@@ -114,9 +147,14 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
   }
 
   useEffect(() => {
+    hydratedBoardRef.current = null;
     setSearch("");
-    setFilterFieldKey("");
-    setFilterValue("");
+    setFilterGroup(EMPTY_FILTER_GROUP);
+    setFilterBuilderOpen(false);
+    setViewMode("table");
+    setColumnSummaries({});
+    setKanbanFieldKey("");
+    setCalendarFieldKey("");
     setSort(null);
     setIsRenaming(false);
     setNeedsAttentionOnly(false);
@@ -124,6 +162,26 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     setSelectedRecordIds(new Set());
     void loadAll(true);
   }, [boardId]);
+
+  useEffect(() => {
+    if (hydratedBoardRef.current !== boardId) return;
+    void saveBoardViewState(boardId, {
+      sort,
+      filterGroup,
+      viewMode,
+      columnSummaries,
+      kanbanFieldKey: kanbanFieldKey || undefined,
+      calendarFieldKey: calendarFieldKey || undefined,
+    });
+  }, [
+    boardId,
+    sort,
+    filterGroup,
+    viewMode,
+    columnSummaries,
+    kanbanFieldKey,
+    calendarFieldKey,
+  ]);
 
   useEffect(() => {
     const valid = new Set(records.map((r) => r.id));
@@ -166,9 +224,12 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     [rules, fields, records, now]
   );
 
+  const conditionFields = useMemo(() => getConditionFields(fields), [fields]);
+  const conditionFieldMap = useMemo(() => buildFieldMap(fields), [fields]);
+
   const filteredAndSortedRecords = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const fv = filterValue.trim().toLowerCase();
+    const hasFilterRules = filterGroup.conditions.length > 0;
 
     const filtered = records.filter((rec) => {
       if (showArchived ? !rec.archived_at : Boolean(rec.archived_at)) {
@@ -188,11 +249,14 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
         if (!matchesSearch) return false;
       }
 
-      if (filterFieldKey && fv) {
-        const val = data[filterFieldKey];
-        if (val === undefined || val === null) return false;
-        const str = Array.isArray(val) ? val.join(" ") : String(val);
-        if (!str.toLowerCase().includes(fv)) return false;
+      if (hasFilterRules) {
+        const passes = evaluateGroup(filterGroup, {
+          record: rec,
+          data,
+          fields: conditionFieldMap,
+          now,
+        });
+        if (!passes) return false;
       }
 
       return true;
@@ -212,8 +276,9 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     records,
     fields,
     search,
-    filterFieldKey,
-    filterValue,
+    filterGroup,
+    conditionFieldMap,
+    now,
     sort,
     needsAttentionOnly,
     showArchived,
@@ -607,27 +672,35 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
           </div>
 
           <div className="flex items-center gap-2">
-            <Select
-              className="w-48"
-              value={filterFieldKey}
-              onValueChange={(val) => {
-                setFilterFieldKey(val);
-                setFilterValue("");
-              }}
-              placeholder="Filter by field..."
-              options={[
-                { value: "", label: "All fields (no filter)" },
-                ...fields.map((f) => ({ value: f.key, label: f.name })),
-              ]}
-            />
+            <Button
+              type="button"
+              variant={
+                filterGroup.conditions.length > 0 || filterBuilderOpen
+                  ? "default"
+                  : "outline"
+              }
+              size="sm"
+              onClick={() => setFilterBuilderOpen((v) => !v)}
+            >
+              <Filter className="size-3.5" />
+              Filter
+              {filterGroup.conditions.length > 0 && (
+                <span className="ml-0.5 rounded-full bg-background/20 px-1.5 py-0.2 text-xs font-semibold">
+                  {filterGroup.conditions.length}
+                </span>
+              )}
+            </Button>
 
-            {filterFieldKey && (
-              <Input
-                placeholder="Filter value..."
-                value={filterValue}
-                onChange={(e) => setFilterValue(e.target.value)}
-                className="w-44"
-              />
+            {filterGroup.conditions.length > 0 && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setFilterGroup(EMPTY_FILTER_GROUP)}
+              >
+                <X className="size-3.5" />
+                Clear
+              </Button>
             )}
           </div>
 
@@ -670,7 +743,97 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
               </span>
             </button>
           )}
+
+          {/* View Mode Switcher */}
+          <div className="ml-auto inline-flex items-center rounded-lg border border-border bg-muted/40 p-0.5">
+            <Tooltip content="Table view" side="top">
+              <button
+                type="button"
+                aria-label="Table view"
+                onClick={() => setViewMode("table")}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                  viewMode === "table"
+                    ? "bg-background text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Table2 className="size-3.5" />
+                <span className="hidden sm:inline">Table</span>
+              </button>
+            </Tooltip>
+            <Tooltip content="Kanban view" side="top">
+              <button
+                type="button"
+                aria-label="Kanban view"
+                onClick={() => setViewMode("kanban")}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                  viewMode === "kanban"
+                    ? "bg-background text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Columns3 className="size-3.5" />
+                <span className="hidden sm:inline">Kanban</span>
+              </button>
+            </Tooltip>
+            <Tooltip content="Calendar view" side="top">
+              <button
+                type="button"
+                aria-label="Calendar view"
+                onClick={() => setViewMode("calendar")}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                  viewMode === "calendar"
+                    ? "bg-background text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <CalendarDays className="size-3.5" />
+                <span className="hidden sm:inline">Calendar</span>
+              </button>
+            </Tooltip>
+          </div>
         </div>
+      )}
+
+      {/* Multi-Field Filter Builder */}
+      {fields.length > 0 && records.length > 0 && filterBuilderOpen && (
+        <Card className="border-border/80 bg-muted/20">
+          <CardContent className="py-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                Filter records
+              </span>
+              <div className="flex items-center gap-2">
+                {filterGroup.conditions.length > 0 && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setFilterGroup(EMPTY_FILTER_GROUP)}
+                  >
+                    Clear all
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  onClick={() => setFilterBuilderOpen(false)}
+                  tooltip="Close filter builder"
+                >
+                  <X className="size-3.5" />
+                </Button>
+              </div>
+            </div>
+            <ConditionBuilder
+              group={filterGroup}
+              fields={conditionFields}
+              onChange={setFilterGroup}
+              addLabel="Add filter"
+              emptyHint="No filters active — showing all records."
+            />
+          </CardContent>
+        </Card>
       )}
 
       {/* Main Content / Empty States */}
@@ -711,6 +874,32 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
             No records match your current search or filter.
           </CardContent>
         </Card>
+      ) : viewMode === "kanban" ? (
+        <KanbanView
+          fields={fields}
+          records={filteredAndSortedRecords}
+          groupFieldKey={kanbanFieldKey}
+          onChangeGroupField={setKanbanFieldKey}
+          onEdit={(rec) => {
+            setEditingRecord(rec);
+            setRecordModalOpen(true);
+          }}
+          onMoveRecord={handleInlineSave}
+          reminders={activeReminders}
+          formatting={formatting}
+        />
+      ) : viewMode === "calendar" ? (
+        <CalendarView
+          fields={fields}
+          records={filteredAndSortedRecords}
+          dateFieldKey={calendarFieldKey}
+          onChangeDateField={setCalendarFieldKey}
+          onEdit={(rec) => {
+            setEditingRecord(rec);
+            setRecordModalOpen(true);
+          }}
+          reminders={activeReminders}
+        />
       ) : (
         <div className="space-y-3">
           {selectedRecordIds.size > 0 && (
@@ -806,6 +995,10 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
             selectedIds={selectedRecordIds}
             onToggleSelect={handleToggleSelectRecord}
             onToggleSelectAll={handleToggleSelectAllVisible}
+            columnSummaries={columnSummaries}
+            onChangeColumnSummary={(fieldKey, op) =>
+              setColumnSummaries((prev) => ({ ...prev, [fieldKey]: op }))
+            }
             reminders={activeReminders}
             formatting={formatting}
           />

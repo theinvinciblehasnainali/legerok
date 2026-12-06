@@ -1,6 +1,101 @@
 import { getDb } from "./db";
 import type { Board, Field, RecordItem } from "@/types";
+import type { ConditionGroup } from "./rules/types";
 import { v4 as uuidv4 } from "uuid";
+
+export type BoardViewMode = "table" | "kanban" | "calendar";
+
+export type SummaryOp =
+  | "none"
+  | "count"
+  | "filled"
+  | "empty"
+  | "sum"
+  | "avg"
+  | "min"
+  | "max";
+
+export interface BoardViewState {
+  sort: { fieldKey: string; direction: "asc" | "desc" } | null;
+  filterGroup: ConditionGroup;
+  viewMode: BoardViewMode;
+  columnSummaries?: Record<string, SummaryOp>;
+  kanbanFieldKey?: string;
+  calendarFieldKey?: string;
+}
+
+export const EMPTY_FILTER_GROUP: ConditionGroup = {
+  match: "all",
+  conditions: [],
+};
+
+export const DEFAULT_BOARD_VIEW_STATE: BoardViewState = {
+  sort: null,
+  filterGroup: EMPTY_FILTER_GROUP,
+  viewMode: "table",
+  columnSummaries: {},
+};
+
+export async function getBoardViewState(
+  boardId: string
+): Promise<BoardViewState> {
+  const db = await getDb();
+  const rows = await db.select<{ value: string }[]>(
+    "SELECT value FROM app_settings WHERE key = $1",
+    [`board_view_state:${boardId}`]
+  );
+  if (!rows[0]?.value) return DEFAULT_BOARD_VIEW_STATE;
+  try {
+    const parsed = JSON.parse(rows[0].value) as Partial<BoardViewState>;
+    return {
+      sort:
+        parsed.sort &&
+        typeof parsed.sort.fieldKey === "string" &&
+        (parsed.sort.direction === "asc" || parsed.sort.direction === "desc")
+          ? parsed.sort
+          : null,
+      filterGroup:
+        parsed.filterGroup && Array.isArray(parsed.filterGroup.conditions)
+          ? {
+              match: parsed.filterGroup.match === "any" ? "any" : "all",
+              conditions: parsed.filterGroup.conditions,
+            }
+          : EMPTY_FILTER_GROUP,
+      viewMode:
+        parsed.viewMode === "kanban" || parsed.viewMode === "calendar"
+          ? parsed.viewMode
+          : "table",
+      columnSummaries:
+        parsed.columnSummaries && typeof parsed.columnSummaries === "object"
+          ? parsed.columnSummaries
+          : {},
+      kanbanFieldKey:
+        typeof parsed.kanbanFieldKey === "string"
+          ? parsed.kanbanFieldKey
+          : undefined,
+      calendarFieldKey:
+        typeof parsed.calendarFieldKey === "string"
+          ? parsed.calendarFieldKey
+          : undefined,
+    };
+  } catch {
+    return DEFAULT_BOARD_VIEW_STATE;
+  }
+}
+
+export async function saveBoardViewState(
+  boardId: string,
+  state: BoardViewState
+): Promise<void> {
+  const db = await getDb();
+  const now = new Date().toISOString();
+  await db.execute(
+    `INSERT INTO app_settings (key, value, updated_at)
+     VALUES ($1, $2, $3)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+    [`board_view_state:${boardId}`, JSON.stringify(state), now]
+  );
+}
 
 export async function getBoards(): Promise<Board[]> {
   const db = await getDb();
