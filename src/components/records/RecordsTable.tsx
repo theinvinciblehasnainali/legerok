@@ -1,9 +1,16 @@
-import type { Field, RecordData, RecordItem } from "@/types";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import type { Field, FieldValue, RecordData, RecordItem } from "@/types";
+import { parseFieldOptions } from "@/lib/fields";
 import { parseRecordData } from "@/lib/records";
+import { computeFormLogic } from "@/lib/rules/formRules";
 import { REMINDER_COLORS, reminderBadgeText } from "@/lib/rules/reminders";
-import type { ReminderRule } from "@/lib/rules/types";
+import type { AnyRule, ReminderRule } from "@/lib/rules/types";
 import type { RecordFormat } from "@/lib/rules/formatting";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { Tooltip } from "@/components/ui/tooltip";
 import {
   Archive,
@@ -11,8 +18,12 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  Check,
+  Copy,
+  MoreHorizontal,
   Pencil,
   Trash2,
+  X,
 } from "lucide-react";
 
 export interface SortState {
@@ -21,24 +32,63 @@ export interface SortState {
 }
 
 interface RecordsTableProps {
+  boardId: string;
   fields: Field[];
   records: RecordItem[];
+  rules?: AnyRule[];
   sort: SortState | null;
   onToggleSort: (fieldKey: string) => void;
   onEdit: (record: RecordItem) => void;
   onDelete: (record: RecordItem) => void;
+  onDuplicate?: (record: RecordItem) => void;
   onToggleArchive?: (record: RecordItem) => void;
+  onInlineSave?: (
+    record: RecordItem,
+    fieldKey: string,
+    value: FieldValue
+  ) => Promise<boolean>;
+  selectedIds?: Set<string>;
+  onToggleSelect?: (recordId: string) => void;
+  onToggleSelectAll?: () => void;
   /** record id -> reminders currently active for that record. */
   reminders: Map<string, ReminderRule[]>;
   /** record id -> conditional formatting for that record. */
   formatting: Map<string, RecordFormat>;
 }
 
+const COL_WIDTHS_PREFIX = "legerok:col-widths:v1:";
+
+function readColWidths(boardId: string): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(`${COL_WIDTHS_PREFIX}${boardId}`);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveColWidths(boardId: string, widths: Record<string, number>): void {
+  try {
+    localStorage.setItem(
+      `${COL_WIDTHS_PREFIX}${boardId}`,
+      JSON.stringify(widths)
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
 function ReminderBadges({ rules }: { rules: ReminderRule[] }) {
   return (
     <div className="flex flex-wrap gap-1 mt-1">
       {rules.map((rule) => (
-        <Tooltip key={rule.id} content={rule.name} side="top" className="inline-flex">
+        <Tooltip
+          key={rule.id}
+          content={rule.name}
+          side="top"
+          className="inline-flex"
+        >
           <span
             className={`text-[10px] font-medium uppercase tracking-wider px-1.5 py-0.5 rounded ${REMINDER_COLORS[rule.config.color].badge}`}
           >
@@ -50,7 +100,7 @@ function ReminderBadges({ rules }: { rules: ReminderRule[] }) {
   );
 }
 
-function renderCell(field: Field, data: RecordData) {
+function renderReadOnlyCell(field: Field, data: RecordData) {
   const val = data[field.key];
   if (val === undefined || val === null || val === "") {
     return <span className="text-muted-foreground/50">—</span>;
@@ -78,7 +128,8 @@ function renderCell(field: Field, data: RecordData) {
 
   if (field.type === "multi_select") {
     const arr = Array.isArray(val) ? val : [String(val)];
-    if (arr.length === 0) return <span className="text-muted-foreground/50">—</span>;
+    if (arr.length === 0)
+      return <span className="text-muted-foreground/50">—</span>;
     return (
       <div className="flex flex-wrap gap-1">
         {arr.map((tag) => (
@@ -97,6 +148,7 @@ function renderCell(field: Field, data: RecordData) {
     return (
       <a
         href={`mailto:${String(val)}`}
+        onClick={(e) => e.stopPropagation()}
         className="text-primary underline underline-offset-2 truncate max-w-[220px] inline-block"
       >
         {String(val)}
@@ -110,6 +162,7 @@ function renderCell(field: Field, data: RecordData) {
         href={String(val)}
         target="_blank"
         rel="noreferrer"
+        onClick={(e) => e.stopPropagation()}
         className="text-primary underline underline-offset-2 truncate max-w-[220px] inline-block"
       >
         {String(val)}
@@ -125,56 +178,424 @@ function renderCell(field: Field, data: RecordData) {
 }
 
 export function RecordsTable({
+  boardId,
   fields,
   records,
+  rules = [],
   sort,
   onToggleSort,
   onEdit,
   onDelete,
+  onDuplicate,
   onToggleArchive,
+  onInlineSave,
+  selectedIds,
+  onToggleSelect,
+  onToggleSelectAll,
   reminders,
   formatting,
 }: RecordsTableProps) {
+  const [colWidths, setColWidths] = useState<Record<string, number>>(() =>
+    readColWidths(boardId)
+  );
+  const [editingCell, setEditingCell] = useState<{
+    recordId: string;
+    fieldKey: string;
+  } | null>(null);
+  const [draftValue, setDraftValue] = useState<FieldValue>("");
+  const [savingCell, setSavingCell] = useState(false);
+  const [rowMenu, setRowMenu] = useState<{
+    record: RecordItem;
+    x: number;
+    y: number;
+  } | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const resizingRef = useRef<{
+    fieldKey: string;
+    startX: number;
+    startWidth: number;
+  } | null>(null);
+  const skipBlurCommitRef = useRef(false);
+
+  useEffect(() => {
+    setColWidths(readColWidths(boardId));
+    setEditingCell(null);
+    setRowMenu(null);
+  }, [boardId]);
+
+  useEffect(() => {
+    if (!rowMenu) return;
+    function onPointerDown(e: MouseEvent) {
+      if (menuRef.current && menuRef.current.contains(e.target as Node)) return;
+      setRowMenu(null);
+    }
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") setRowMenu(null);
+    }
+    function onScroll() {
+      setRowMenu(null);
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [rowMenu]);
+
+  function openMenuAt(record: RecordItem, clientX: number, clientY: number) {
+    const menuW = 192;
+    const menuH = 176;
+    const x = Math.min(clientX, window.innerWidth - menuW - 8);
+    const y = Math.min(clientY, window.innerHeight - menuH - 8);
+    setRowMenu({ record, x: Math.max(8, x), y: Math.max(8, y) });
+  }
+
+  function startResize(
+    e: React.PointerEvent<HTMLDivElement>,
+    fieldKey: string
+  ) {
+    e.preventDefault();
+    e.stopPropagation();
+    const th = e.currentTarget.closest("th");
+    const startWidth = colWidths[fieldKey] ?? th?.getBoundingClientRect().width ?? 160;
+    resizingRef.current = { fieldKey, startX: e.clientX, startWidth };
+
+    function onMove(ev: PointerEvent) {
+      const curr = resizingRef.current;
+      if (!curr) return;
+      const nextWidth = Math.max(
+        100,
+        Math.min(600, Math.round(curr.startWidth + (ev.clientX - curr.startX)))
+      );
+      setColWidths((prev) => ({ ...prev, [curr.fieldKey]: nextWidth }));
+    }
+
+    function onUp() {
+      resizingRef.current = null;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      setColWidths((latest) => {
+        saveColWidths(boardId, latest);
+        return latest;
+      });
+    }
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  }
+
+  function beginEdit(record: RecordItem, field: Field, currentVal: FieldValue) {
+    if (!onInlineSave || savingCell) return;
+    if (field.type === "checkbox") return;
+    setEditingCell({ recordId: record.id, fieldKey: field.key });
+    if (field.type === "multi_select") {
+      setDraftValue(Array.isArray(currentVal) ? currentVal : []);
+    } else if (currentVal === null || currentVal === undefined) {
+      setDraftValue("");
+    } else {
+      setDraftValue(currentVal);
+    }
+  }
+
+  function cancelEdit() {
+    skipBlurCommitRef.current = true;
+    setEditingCell(null);
+  }
+
+  async function commitEdit(
+    record: RecordItem,
+    field: Field,
+    valueOverride?: FieldValue,
+    advanceDir?: 1 | -1
+  ) {
+    if (!onInlineSave || savingCell) return;
+    const raw = valueOverride !== undefined ? valueOverride : draftValue;
+    let normalized: FieldValue = raw;
+    if (field.type === "number") {
+      if (raw === "" || raw === null || raw === undefined) {
+        normalized = null;
+      } else {
+        const num = Number(raw);
+        normalized = Number.isNaN(num) ? null : num;
+      }
+    }
+
+    setSavingCell(true);
+    try {
+      const ok = await onInlineSave(record, field.key, normalized);
+      if (ok) {
+        setEditingCell(null);
+        if (advanceDir) {
+          const data = parseRecordData(record.data);
+          const logic = computeFormLogic(rules, fields, data, record);
+          const editable = fields.filter(
+            (f) => f.type !== "checkbox" && !logic.hidden.has(f.key)
+          );
+          const idx = editable.findIndex((f) => f.key === field.key);
+          const nextField = editable[idx + advanceDir];
+          if (nextField) {
+            beginEdit(record, nextField, data[nextField.key] ?? "");
+          }
+        }
+      }
+    } finally {
+      setSavingCell(false);
+    }
+  }
+
+  function renderInlineEditor(record: RecordItem, field: Field) {
+    const options = parseFieldOptions(field.options);
+
+    if (field.type === "long_text") {
+      return (
+        <textarea
+          autoFocus
+          rows={3}
+          value={String(draftValue ?? "")}
+          onChange={(e) => setDraftValue(e.target.value)}
+          onBlur={() => {
+            if (skipBlurCommitRef.current) {
+              skipBlurCommitRef.current = false;
+              return;
+            }
+            void commitEdit(record, field);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              cancelEdit();
+            } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+              e.preventDefault();
+              void commitEdit(record, field);
+            }
+          }}
+          className="w-full min-w-[180px] rounded-md border border-primary bg-background px-2 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-ring"
+        />
+      );
+    }
+
+    if (field.type === "single_select") {
+      const selectOptions = [
+        { value: "", label: "—" },
+        ...(options.choices ?? []).map((choice) => ({
+          value: choice,
+          label: choice,
+        })),
+      ];
+      return (
+        <div
+          className="flex items-center gap-1 min-w-[160px]"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <Select
+            value={String(draftValue ?? "")}
+            onValueChange={(val) => {
+              setDraftValue(val);
+              void commitEdit(record, field, val);
+            }}
+            options={selectOptions}
+            className="h-8 text-xs flex-1"
+          />
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            onClick={cancelEdit}
+            tooltip="Cancel"
+          >
+            <X className="size-3" />
+          </Button>
+        </div>
+      );
+    }
+
+    if (field.type === "multi_select") {
+      const selectedList = Array.isArray(draftValue) ? draftValue : [];
+      const choices = options.choices ?? [];
+      return (
+        <div
+          className="min-w-[180px] rounded-lg border border-primary/50 bg-popover p-2 shadow-md space-y-1.5"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {choices.length === 0 ? (
+            <p className="text-xs text-muted-foreground">No choices defined</p>
+          ) : (
+            <div className="max-h-36 overflow-y-auto space-y-1">
+              {choices.map((choice) => {
+                const checked = selectedList.includes(choice);
+                return (
+                  <label
+                    key={choice}
+                    className="flex items-center gap-2 text-xs cursor-pointer hover:bg-accent/50 rounded px-1 py-0.5"
+                  >
+                    <Checkbox
+                      size="sm"
+                      checked={checked}
+                      onChange={() => {
+                        const next = checked
+                          ? selectedList.filter((c) => c !== choice)
+                          : [...selectedList, choice];
+                        setDraftValue(next);
+                      }}
+                    />
+                    <span className="truncate">{choice}</span>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+          <div className="flex items-center justify-end gap-1 pt-1 border-t border-border">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              onClick={cancelEdit}
+              tooltip="Cancel"
+            >
+              <X className="size-3" />
+            </Button>
+            <Button
+              type="button"
+              size="icon-xs"
+              disabled={savingCell}
+              onClick={() => void commitEdit(record, field, selectedList)}
+              tooltip="Save"
+            >
+              <Check className="size-3" />
+            </Button>
+          </div>
+        </div>
+      );
+    }
+
+    const inputType =
+      field.type === "number"
+        ? "number"
+        : field.type === "date"
+          ? "date"
+          : field.type === "datetime"
+            ? "datetime-local"
+            : field.type === "email"
+              ? "email"
+              : field.type === "url"
+                ? "url"
+                : "text";
+
+    return (
+      <Input
+        autoFocus
+        type={inputType}
+        step={field.type === "number" ? "any" : undefined}
+        value={String(draftValue ?? "")}
+        onChange={(e) => setDraftValue(e.target.value)}
+        onBlur={() => {
+          if (skipBlurCommitRef.current) {
+            skipBlurCommitRef.current = false;
+            return;
+          }
+          void commitEdit(record, field);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            cancelEdit();
+          } else if (e.key === "Enter") {
+            e.preventDefault();
+            skipBlurCommitRef.current = true;
+            void commitEdit(record, field);
+          } else if (e.key === "Tab") {
+            e.preventDefault();
+            skipBlurCommitRef.current = true;
+            void commitEdit(
+              record,
+              field,
+              undefined,
+              e.shiftKey ? -1 : 1
+            );
+          }
+        }}
+        className="h-8 text-xs min-w-[120px]"
+      />
+    );
+  }
+
+  const hasSelection = Boolean(selectedIds && onToggleSelect && onToggleSelectAll);
+  const allVisibleSelected =
+    hasSelection &&
+    records.length > 0 &&
+    records.every((r) => selectedIds!.has(r.id));
+
   return (
     <div className="border rounded-2xl overflow-hidden bg-card">
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm text-left">
-          <thead className="bg-muted/40 border-b text-xs uppercase text-muted-foreground">
+      <div className="overflow-auto max-h-[calc(100vh-280px)]">
+        <table className="w-full text-sm text-left border-collapse">
+          <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur-xs border-b text-xs uppercase text-muted-foreground">
             <tr>
+              {hasSelection && (
+                <th className="w-11 px-3 py-3 text-center">
+                  <Checkbox
+                    aria-label="Select all visible records"
+                    checked={allVisibleSelected}
+                    onChange={onToggleSelectAll}
+                  />
+                </th>
+              )}
               {fields.map((field) => {
                 const isSorted = sort?.fieldKey === field.key;
+                const width = colWidths[field.key];
                 return (
-                  <th key={field.id} className="px-4 py-3 font-medium whitespace-nowrap">
+                  <th
+                    key={field.id}
+                    style={
+                      width
+                        ? { width, minWidth: width, maxWidth: width }
+                        : undefined
+                    }
+                    className="relative px-4 py-3 font-medium whitespace-nowrap select-none group"
+                  >
                     <button
                       type="button"
                       onClick={() => onToggleSort(field.key)}
-                      className="inline-flex items-center gap-1.5 hover:text-foreground transition-colors"
+                      className="inline-flex items-center gap-1.5 hover:text-foreground transition-colors max-w-full"
                     >
-                      <span>{field.name}</span>
+                      <span className="truncate">{field.name}</span>
                       {isSorted ? (
                         sort.direction === "asc" ? (
-                          <ArrowUp className="size-3.5 text-primary" />
+                          <ArrowUp className="size-3.5 text-primary shrink-0" />
                         ) : (
-                          <ArrowDown className="size-3.5 text-primary" />
+                          <ArrowDown className="size-3.5 text-primary shrink-0" />
                         )
                       ) : (
-                        <ArrowUpDown className="size-3.5 opacity-40" />
+                        <ArrowUpDown className="size-3.5 opacity-40 shrink-0" />
                       )}
                     </button>
+                    <div
+                      onPointerDown={(e) => startResize(e, field.key)}
+                      onClick={(e) => e.stopPropagation()}
+                      className="absolute top-1.5 bottom-1.5 right-0 w-1.5 cursor-col-resize rounded-full hover:bg-primary/50 active:bg-primary transition-colors"
+                    />
                   </th>
                 );
               })}
-              <th className="px-4 py-3 text-right font-medium w-24">Actions</th>
+              <th className="sticky right-0 z-20 bg-muted/95 backdrop-blur-xs border-l border-border/60 px-3 py-3 text-center font-medium w-12">
+                <span className="sr-only">Actions</span>
+              </th>
             </tr>
           </thead>
           <tbody className="divide-y">
             {records.map((record) => {
               const data = parseRecordData(record.data);
+              const formLogic = computeFormLogic(rules, fields, data, record);
               const active = reminders.get(record.id) ?? [];
               const format = formatting.get(record.id);
+              const isSelected = Boolean(selectedIds?.has(record.id));
               // Reminders take visual priority over plain row formatting.
-              const rowTint =
-                active.length > 0
+              const rowTint = isSelected
+                ? "bg-primary/5"
+                : active.length > 0
                   ? REMINDER_COLORS[active[0].config.color].row
                   : format?.row
                     ? REMINDER_COLORS[format.row].row
@@ -183,9 +604,29 @@ export function RecordsTable({
               return (
                 <tr
                   key={record.id}
+                  onContextMenu={(e) => {
+                    const target = e.target as HTMLElement | null;
+                    if (target?.closest("input, textarea, select, a")) return;
+                    e.preventDefault();
+                    openMenuAt(record, e.clientX, e.clientY);
+                  }}
                   className={`hover:bg-muted/30 transition-colors ${rowTint}`}
                 >
+                  {hasSelection && (
+                    <td className="w-11 px-3 py-3 align-top text-center">
+                      <Checkbox
+                        aria-label="Select record"
+                        checked={isSelected}
+                        onChange={() => onToggleSelect!(record.id)}
+                      />
+                    </td>
+                  )}
                   {fields.map((field) => {
+                    const isHidden = formLogic.hidden.has(field.key);
+                    const isEditing =
+                      editingCell?.recordId === record.id &&
+                      editingCell.fieldKey === field.key;
+                    const width = colWidths[field.key];
                     const badges = active.filter(
                       (r) =>
                         (r.config.targetField ?? firstKey) === field.key ||
@@ -195,55 +636,90 @@ export function RecordsTable({
                           !fields.some((f) => f.key === r.config.targetField))
                     );
                     const cellColor = format?.cells.get(field.key);
+                    const canInlineEdit = Boolean(onInlineSave) && !isHidden;
+
                     return (
                       <td
                         key={field.id}
-                        className={`px-4 py-3 align-top ${
-                          cellColor ? REMINDER_COLORS[cellColor].badge : ""
-                        }`}
+                        tabIndex={
+                          canInlineEdit && field.type !== "checkbox"
+                            ? 0
+                            : undefined
+                        }
+                        style={
+                          width
+                            ? { width, minWidth: width, maxWidth: width }
+                            : undefined
+                        }
+                        onDoubleClick={() => {
+                          if (canInlineEdit) {
+                            beginEdit(record, field, data[field.key]);
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (
+                            !isEditing &&
+                            canInlineEdit &&
+                            field.type !== "checkbox" &&
+                            e.key === "Enter" &&
+                            e.target === e.currentTarget
+                          ) {
+                            e.preventDefault();
+                            beginEdit(record, field, data[field.key]);
+                          }
+                        }}
+                        className={`px-4 py-3 align-top focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-primary/60 ${
+                          canInlineEdit && field.type !== "checkbox"
+                            ? "cursor-text"
+                            : ""
+                        } ${cellColor ? REMINDER_COLORS[cellColor].badge : ""}`}
                       >
-                        {renderCell(field, data)}
+                        {isHidden ? (
+                          <span className="text-xs italic text-muted-foreground/50">
+                            Hidden
+                          </span>
+                        ) : isEditing ? (
+                          renderInlineEditor(record, field)
+                        ) : field.type === "checkbox" && canInlineEdit ? (
+                          <div className="pt-0.5">
+                            <Checkbox
+                              checked={Boolean(data[field.key])}
+                              onChange={(e) =>
+                                void onInlineSave?.(
+                                  record,
+                                  field.key,
+                                  e.target.checked
+                                )
+                              }
+                            />
+                          </div>
+                        ) : (
+                          renderReadOnlyCell(field, data)
+                        )}
                         {badges.length > 0 && <ReminderBadges rules={badges} />}
                       </td>
                     );
                   })}
-                  <td className="px-4 py-3 text-right whitespace-nowrap">
-                    <div className="inline-flex items-center gap-1">
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        onClick={() => onEdit(record)}
-                        tooltip="Edit record"
-                      >
-                        <Pencil className="size-3.5" />
-                      </Button>
-                      {onToggleArchive && (
-                        <Button
-                          variant="ghost"
-                          size="icon-xs"
-                          onClick={() => onToggleArchive(record)}
-                          tooltip={
-                            record.archived_at
-                              ? "Unarchive record"
-                              : "Archive record"
-                          }
-                        >
-                          {record.archived_at ? (
-                            <ArchiveRestore className="size-3.5" />
-                          ) : (
-                            <Archive className="size-3.5" />
-                          )}
-                        </Button>
-                      )}
-                      <Button
-                        variant="destructive-ghost"
-                        size="icon-xs"
-                        onClick={() => onDelete(record)}
-                        tooltip="Delete record"
-                      >
-                        <Trash2 className="size-3.5" />
-                      </Button>
-                    </div>
+                  <td className="sticky right-0 z-10 bg-card border-l border-border/60 px-2 py-2.5 text-center whitespace-nowrap">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label="Row actions"
+                      aria-expanded={rowMenu?.record.id === record.id}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (rowMenu?.record.id === record.id) {
+                          setRowMenu(null);
+                          return;
+                        }
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        openMenuAt(record, rect.right - 192, rect.bottom + 4);
+                      }}
+                      tooltip="Actions"
+                    >
+                      <MoreHorizontal className="size-4" />
+                    </Button>
                   </td>
                 </tr>
               );
@@ -251,6 +727,79 @@ export function RecordsTable({
           </tbody>
         </table>
       </div>
+
+      {rowMenu &&
+        createPortal(
+          <div
+            ref={menuRef}
+            style={{ left: rowMenu.x, top: rowMenu.y }}
+            className="fixed z-50 w-48 rounded-xl border border-border bg-popover p-1.5 shadow-lg text-sm text-popover-foreground"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                const rec = rowMenu.record;
+                setRowMenu(null);
+                onEdit(rec);
+              }}
+              className="w-full flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left hover:bg-accent hover:text-accent-foreground transition-colors"
+            >
+              <Pencil className="size-3.5 text-muted-foreground" />
+              <span>Edit record</span>
+            </button>
+            {onDuplicate && (
+              <button
+                type="button"
+                onClick={() => {
+                  const rec = rowMenu.record;
+                  setRowMenu(null);
+                  onDuplicate(rec);
+                }}
+                className="w-full flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left hover:bg-accent hover:text-accent-foreground transition-colors"
+              >
+                <Copy className="size-3.5 text-muted-foreground" />
+                <span>Duplicate</span>
+              </button>
+            )}
+            {onToggleArchive && (
+              <button
+                type="button"
+                onClick={() => {
+                  const rec = rowMenu.record;
+                  setRowMenu(null);
+                  onToggleArchive(rec);
+                }}
+                className="w-full flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left hover:bg-accent hover:text-accent-foreground transition-colors"
+              >
+                {rowMenu.record.archived_at ? (
+                  <>
+                    <ArchiveRestore className="size-3.5 text-muted-foreground" />
+                    <span>Unarchive</span>
+                  </>
+                ) : (
+                  <>
+                    <Archive className="size-3.5 text-muted-foreground" />
+                    <span>Archive</span>
+                  </>
+                )}
+              </button>
+            )}
+            <div className="my-1 border-t border-border" />
+            <button
+              type="button"
+              onClick={() => {
+                const rec = rowMenu.record;
+                setRowMenu(null);
+                onDelete(rec);
+              }}
+              className="w-full flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-destructive hover:bg-destructive/10 transition-colors"
+            >
+              <Trash2 className="size-3.5" />
+              <span>Delete</span>
+            </button>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

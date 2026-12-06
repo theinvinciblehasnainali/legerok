@@ -27,6 +27,7 @@ interface RecordFormModalProps {
   records?: RecordItem[];
   rules?: AnyRule[];
   editingRecord: RecordItem | null;
+  initialData?: RecordData | null;
   onClose: () => void;
   onSaved: () => Promise<void>;
 }
@@ -38,6 +39,7 @@ export function RecordFormModal({
   records = [],
   rules = [],
   editingRecord,
+  initialData = null,
   onClose,
   onSaved,
 }: RecordFormModalProps) {
@@ -54,6 +56,16 @@ export function RecordFormModal({
     if (!open) return;
     if (editingRecord) {
       setFormData(parseRecordData(editingRecord.data));
+    } else if (initialData) {
+      const prefilled: RecordData = {};
+      for (const f of fields) {
+        if (initialData[f.key] !== undefined) {
+          prefilled[f.key] = initialData[f.key];
+        } else if (f.type === "checkbox") prefilled[f.key] = false;
+        else if (f.type === "multi_select") prefilled[f.key] = [];
+        else prefilled[f.key] = "";
+      }
+      setFormData(prefilled);
     } else {
       const initial: RecordData = {};
       for (const f of fields) {
@@ -66,7 +78,7 @@ export function RecordFormModal({
     setErrors({});
     setWarnings({});
     setPendingWarningSave(null);
-  }, [open, editingRecord, fields]);
+  }, [open, editingRecord, initialData, fields]);
 
   const formLogic = useMemo(
     () => computeFormLogic(rules, fields, formData, editingRecord),

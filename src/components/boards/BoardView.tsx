@@ -1,13 +1,23 @@
 import { useEffect, useMemo, useState } from "react";
-import type { Board, Field, RecordItem } from "@/types";
+import type { Board, Field, FieldValue, RecordData, RecordItem } from "@/types";
 import { getBoard, updateBoard } from "@/lib/boards";
 import { getFields } from "@/lib/fields";
+import { notify } from "@/lib/notifications";
 import {
+  createRecord,
   deleteRecord,
+  deleteRecords,
   getRecords,
   parseRecordData,
   setRecordArchived,
+  setRecordsArchived,
+  updateRecord,
 } from "@/lib/records";
+import {
+  computeDuplicateViolations,
+  computeFormLogic,
+  computeViolations,
+} from "@/lib/rules/formRules";
 import { exportBoard } from "@/lib/spreadsheet";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -30,13 +40,16 @@ import type { AnyRule } from "@/lib/rules/types";
 import {
   AlertCircle,
   Archive,
+  ArchiveRestore,
   BellRing,
   Check,
   Columns3,
+  Copy,
   Download,
   Pencil,
   Plus,
   Search,
+  Trash2,
   X,
 } from "lucide-react";
 
@@ -67,9 +80,16 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
   const [fieldModalOpen, setFieldModalOpen] = useState(false);
   const [recordModalOpen, setRecordModalOpen] = useState(false);
   const [editingRecord, setEditingRecord] = useState<RecordItem | null>(null);
+  const [duplicateDraftData, setDuplicateDraftData] =
+    useState<RecordData | null>(null);
   const [confirmDeleteRecord, setConfirmDeleteRecord] = useState<RecordItem | null>(
     null
   );
+  const [selectedRecordIds, setSelectedRecordIds] = useState<Set<string>>(
+    new Set()
+  );
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   async function loadAll(showLoading = false) {
     if (showLoading) setLoading(true);
@@ -101,8 +121,17 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     setIsRenaming(false);
     setNeedsAttentionOnly(false);
     setShowArchived(false);
+    setSelectedRecordIds(new Set());
     void loadAll(true);
   }, [boardId]);
+
+  useEffect(() => {
+    const valid = new Set(records.map((r) => r.id));
+    setSelectedRecordIds((prev) => {
+      const next = new Set(Array.from(prev).filter((id) => valid.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [records]);
 
   // Time-based reminders & lifecycle: re-evaluate every minute.
   useEffect(() => {
@@ -224,6 +253,204 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
   async function handleToggleArchive(rec: RecordItem) {
     await setRecordArchived(rec.id, !rec.archived_at);
     await loadAll();
+  }
+
+  async function handleDuplicateRecord(rec: RecordItem) {
+    if (!board) return;
+    const clonedData = parseRecordData(rec.data);
+    const logic = computeFormLogic(rules, fields, clonedData, null);
+    const violations = [
+      ...computeViolations(rules, fields, clonedData, null, logic.hidden),
+      ...computeDuplicateViolations(
+        rules,
+        fields,
+        clonedData,
+        records,
+        null,
+        logic.hidden
+      ),
+    ];
+    const errors = violations.filter((v) => v.severity === "error");
+    if (errors.length > 0) {
+      setEditingRecord(null);
+      setDuplicateDraftData(clonedData);
+      setRecordModalOpen(true);
+      notify.warning("Adjust before saving duplicate", errors[0].message);
+      return;
+    }
+
+    const warnings = violations.filter((v) => v.severity === "warning");
+    await createRecord(board.id, clonedData);
+    await loadAll();
+    if (warnings.length > 0) {
+      notify.warning("Duplicated with warning", warnings[0].message);
+    } else {
+      notify.success("Record duplicated");
+    }
+  }
+
+  async function handleBulkDuplicate() {
+    if (!board || selectedRecordIds.size === 0) return;
+    setBulkBusy(true);
+    try {
+      const selected = filteredAndSortedRecords.filter((r) =>
+        selectedRecordIds.has(r.id)
+      );
+      const pool = [...records];
+      let createdCount = 0;
+      let skippedCount = 0;
+
+      for (const rec of selected) {
+        const clonedData = parseRecordData(rec.data);
+        const logic = computeFormLogic(rules, fields, clonedData, null);
+        const violations = [
+          ...computeViolations(rules, fields, clonedData, null, logic.hidden),
+          ...computeDuplicateViolations(
+            rules,
+            fields,
+            clonedData,
+            pool,
+            null,
+            logic.hidden
+          ),
+        ];
+        if (violations.some((v) => v.severity === "error")) {
+          skippedCount++;
+          continue;
+        }
+        const created = await createRecord(board.id, clonedData);
+        pool.push(created);
+        createdCount++;
+      }
+
+      setSelectedRecordIds(new Set());
+      await loadAll();
+
+      if (createdCount > 0 && skippedCount === 0) {
+        notify.success(
+          "Records duplicated",
+          `Created ${createdCount} ${createdCount === 1 ? "copy" : "copies"}.`
+        );
+      } else if (createdCount > 0 && skippedCount > 0) {
+        notify.warning(
+          "Partially duplicated",
+          `Created ${createdCount}; skipped ${skippedCount} blocked by duplicate or validation rules.`
+        );
+      } else {
+        notify.error(
+          "Duplicate blocked",
+          `All ${skippedCount} selected ${skippedCount === 1 ? "record is" : "records are"} blocked by duplicate or validation rules.`
+        );
+      }
+    } catch (err) {
+      console.error("Failed to duplicate records:", err);
+      notify.error("Duplicate failed", String(err));
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  function handleToggleSelectRecord(recordId: string) {
+    setSelectedRecordIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(recordId)) next.delete(recordId);
+      else next.add(recordId);
+      return next;
+    });
+  }
+
+  function handleToggleSelectAllVisible() {
+    const visibleIds = filteredAndSortedRecords.map((r) => r.id);
+    const allSelected =
+      visibleIds.length > 0 && visibleIds.every((id) => selectedRecordIds.has(id));
+    setSelectedRecordIds(allSelected ? new Set() : new Set(visibleIds));
+  }
+
+  async function handleBulkArchive() {
+    if (selectedRecordIds.size === 0) return;
+    setBulkBusy(true);
+    try {
+      const ids = Array.from(selectedRecordIds);
+      await setRecordsArchived(ids, !showArchived);
+      setSelectedRecordIds(new Set());
+      await loadAll();
+      notify.success(
+        showArchived ? "Records restored" : "Records archived",
+        `Updated ${ids.length} ${ids.length === 1 ? "record" : "records"}.`
+      );
+    } catch (err) {
+      console.error("Failed to update records:", err);
+      notify.error("Action failed", String(err));
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  function handleBulkExport(format: "xlsx" | "csv") {
+    if (!board || selectedRecordIds.size === 0) return;
+    const selected = filteredAndSortedRecords.filter((r) =>
+      selectedRecordIds.has(r.id)
+    );
+    exportBoard(`${board.name}-selected`, fields, selected, format);
+  }
+
+  async function handleBulkDeleteConfirmed() {
+    if (selectedRecordIds.size === 0) return;
+    setBulkBusy(true);
+    setConfirmBulkDelete(false);
+    const count = selectedRecordIds.size;
+    try {
+      await deleteRecords(Array.from(selectedRecordIds));
+      setSelectedRecordIds(new Set());
+      await loadAll();
+      notify.success(
+        "Records deleted",
+        `Deleted ${count} ${count === 1 ? "record" : "records"}.`
+      );
+    } catch (err) {
+      console.error("Failed to delete records:", err);
+      notify.error("Delete failed", String(err));
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function handleInlineSave(
+    record: RecordItem,
+    fieldKey: string,
+    value: FieldValue
+  ): Promise<boolean> {
+    const nextData = {
+      ...parseRecordData(record.data),
+      [fieldKey]: value,
+    };
+    const logic = computeFormLogic(rules, fields, nextData, record);
+    const scopedDupRules = rules.filter(
+      (r) => r.kind === "duplicate" && r.config.fields.includes(fieldKey)
+    );
+    const violations = [
+      ...computeViolations(rules, fields, nextData, record, logic.hidden),
+      ...computeDuplicateViolations(
+        scopedDupRules,
+        fields,
+        nextData,
+        records,
+        record,
+        logic.hidden
+      ),
+    ];
+    const errors = violations.filter((v) => v.severity === "error");
+    if (errors.length > 0) {
+      notify.error("Cannot save cell", errors[0].message);
+      return false;
+    }
+    const warnings = violations.filter((v) => v.severity === "warning");
+    if (warnings.length > 0) {
+      notify.warning("Saved with warning", warnings[0].message);
+    }
+    await updateRecord(record.id, nextData);
+    await loadAll();
+    return true;
   }
 
   if (loading) {
@@ -485,20 +712,104 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
           </CardContent>
         </Card>
       ) : (
-        <RecordsTable
-          fields={fields}
-          records={filteredAndSortedRecords}
-          sort={sort}
-          onToggleSort={handleToggleSort}
-          onEdit={(rec) => {
-            setEditingRecord(rec);
-            setRecordModalOpen(true);
-          }}
-          onDelete={(rec) => setConfirmDeleteRecord(rec)}
-          onToggleArchive={(rec) => void handleToggleArchive(rec)}
-          reminders={activeReminders}
-          formatting={formatting}
-        />
+        <div className="space-y-3">
+          {selectedRecordIds.size > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/30 px-4 py-2.5">
+              <div className="flex items-center gap-3 text-sm font-medium">
+                <span>{selectedRecordIds.size} selected</span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setSelectedRecordIds(new Set())}
+                >
+                  Clear
+                </Button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={bulkBusy}
+                  onClick={() => void handleBulkDuplicate()}
+                >
+                  <Copy className="size-3.5" />
+                  Duplicate
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={bulkBusy}
+                  onClick={() => void handleBulkArchive()}
+                >
+                  {showArchived ? (
+                    <>
+                      <ArchiveRestore className="size-3.5" />
+                      Restore
+                    </>
+                  ) : (
+                    <>
+                      <Archive className="size-3.5" />
+                      Archive
+                    </>
+                  )}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={bulkBusy}
+                  onClick={() => handleBulkExport("xlsx")}
+                >
+                  <Download className="size-3.5" />
+                  Export Excel
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={bulkBusy}
+                  onClick={() => handleBulkExport("csv")}
+                >
+                  CSV
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  disabled={bulkBusy}
+                  onClick={() => setConfirmBulkDelete(true)}
+                >
+                  <Trash2 className="size-3.5" />
+                  Delete
+                </Button>
+              </div>
+            </div>
+          )}
+          <RecordsTable
+            boardId={board.id}
+            fields={fields}
+            records={filteredAndSortedRecords}
+            rules={rules}
+            sort={sort}
+            onToggleSort={handleToggleSort}
+            onEdit={(rec) => {
+              setEditingRecord(rec);
+              setRecordModalOpen(true);
+            }}
+            onDelete={(rec) => setConfirmDeleteRecord(rec)}
+            onDuplicate={(rec) => void handleDuplicateRecord(rec)}
+            onToggleArchive={(rec) => void handleToggleArchive(rec)}
+            onInlineSave={handleInlineSave}
+            selectedIds={selectedRecordIds}
+            onToggleSelect={handleToggleSelectRecord}
+            onToggleSelectAll={handleToggleSelectAllVisible}
+            reminders={activeReminders}
+            formatting={formatting}
+          />
+        </div>
       )}
 
       <RulesModal
@@ -530,9 +841,11 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
         records={records}
         rules={rules}
         editingRecord={editingRecord}
+        initialData={duplicateDraftData}
         onClose={() => {
           setRecordModalOpen(false);
           setEditingRecord(null);
+          setDuplicateDraftData(null);
         }}
         onSaved={async () => {
           await loadAll();
@@ -547,6 +860,16 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
         destructive
         onConfirm={() => void handleDeleteRecordConfirmed()}
         onCancel={() => setConfirmDeleteRecord(null)}
+      />
+
+      <ConfirmDialog
+        open={confirmBulkDelete}
+        title={`Delete ${selectedRecordIds.size} ${selectedRecordIds.size === 1 ? "record" : "records"}?`}
+        description="The selected records will be permanently removed from this board. This cannot be undone."
+        confirmLabel="Delete"
+        destructive
+        onConfirm={() => void handleBulkDeleteConfirmed()}
+        onCancel={() => setConfirmBulkDelete(false)}
       />
     </div>
   );

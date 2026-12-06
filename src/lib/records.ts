@@ -91,6 +91,13 @@ export async function deleteRecord(id: string): Promise<void> {
   await db.execute("DELETE FROM records WHERE id = $1", [id]);
 }
 
+export async function deleteRecords(ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  const db = await getDb();
+  const placeholders = ids.map((_, i) => `$${i + 1}`).join(", ");
+  await db.execute(`DELETE FROM records WHERE id IN (${placeholders})`, ids);
+}
+
 export async function setRecordArchived(
   id: string,
   archived: boolean
@@ -101,6 +108,21 @@ export async function setRecordArchived(
     archivedAt,
     id,
   ]);
+}
+
+export async function setRecordsArchived(
+  ids: string[],
+  archived: boolean
+): Promise<void> {
+  if (ids.length === 0) return;
+  const db = await getDb();
+  const archivedAt = archived ? new Date().toISOString() : null;
+  const now = new Date().toISOString();
+  const placeholders = ids.map((_, i) => `$${i + 3}`).join(", ");
+  await db.execute(
+    `UPDATE records SET archived_at = $1, updated_at = $2 WHERE id IN (${placeholders})`,
+    [archivedAt, now, ...ids]
+  );
 }
 
 export async function bulkCreateRecords(
