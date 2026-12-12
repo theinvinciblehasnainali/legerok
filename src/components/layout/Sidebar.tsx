@@ -90,6 +90,14 @@ export function Sidebar({
   }
 
   useEffect(() => {
+    function onToggle() {
+      toggleCollapsed();
+    }
+    window.addEventListener("legerok:toggle-sidebar", onToggle);
+    return () => window.removeEventListener("legerok:toggle-sidebar", onToggle);
+  }, []);
+
+  useEffect(() => {
     if (!menuBoard) return;
     function handleClose(e: MouseEvent) {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {

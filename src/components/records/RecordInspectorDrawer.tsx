@@ -138,17 +138,32 @@ export function RecordInspectorDrawer({
         onClose();
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && (e.key.toLowerCase() === "s" || e.key === "Enter")) {
         e.preventDefault();
         if (isDirty && !saving) {
           void handleSave(false);
         }
         return;
       }
+      if (mod && !e.shiftKey && e.key.toLowerCase() === "d") {
+        if (onDuplicate && activeRecord) {
+          e.preventDefault();
+          onDuplicate(activeRecord);
+        }
+        return;
+      }
+      if (mod && e.shiftKey && e.key.toLowerCase() === "a") {
+        if (onToggleArchive && activeRecord) {
+          e.preventDefault();
+          onToggleArchive(activeRecord);
+        }
+        return;
+      }
       const inInput = isEditableEventTarget(e.target);
       if (
         (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowUp")) ||
-        (!inInput && !e.ctrlKey && !e.metaKey && e.key === "ArrowLeft")
+        (!inInput && !mod && (e.key === "ArrowLeft" || e.key === "["))
       ) {
         if (onPrev) {
           e.preventDefault();
@@ -158,7 +173,7 @@ export function RecordInspectorDrawer({
       }
       if (
         (e.altKey && (e.key === "ArrowRight" || e.key === "ArrowDown")) ||
-        (!inInput && !e.ctrlKey && !e.metaKey && e.key === "ArrowRight")
+        (!inInput && !mod && (e.key === "ArrowRight" || e.key === "]"))
       ) {
         if (onNext) {
           e.preventDefault();

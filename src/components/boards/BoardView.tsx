@@ -149,6 +149,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
   const [inspectedRecordId, setInspectedRecordId] = useState<string | null>(
     initialSessionUi.inspectedRecordId ?? null
   );
+  const [focusedRecordId, setFocusedRecordId] = useState<string | null>(null);
   const pendingEditingRecordIdRef = useRef<string | null>(
     initialSessionUi.editingRecordId ?? null
   );
@@ -257,7 +258,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     showArchived,
   ]);
 
-  // Board keyboard shortcuts
+  // Board & Table keyboard shortcuts
   useEffect(() => {
     const anyModalOrDrawerOpen =
       rulesModalOpen ||
@@ -271,10 +272,12 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
       if (anyModalOrDrawerOpen) return;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
+      const inInput = isEditableEventTarget(e.target);
 
+      // Search focus
       if (
         (mod && key === "k") ||
-        (!mod && !e.altKey && e.key === "/" && !isEditableEventTarget(e.target))
+        (!mod && !e.altKey && e.key === "/" && !inInput)
       ) {
         if (searchInputRef.current) {
           e.preventDefault();
@@ -284,6 +287,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
         return;
       }
 
+      // Modifier shortcuts
       if (mod && !e.shiftKey && key === "n" && fields.length > 0) {
         e.preventDefault();
         setEditingRecord(null);
@@ -291,16 +295,144 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
         setRecordModalOpen(true);
         return;
       }
-
       if (mod && e.shiftKey && key === "f" && fields.length > 0 && records.length > 0) {
         e.preventDefault();
         setFilterBuilderOpen((v) => !v);
         return;
       }
-
       if (mod && e.shiftKey && key === "e" && fields.length > 0) {
         e.preventDefault();
         setFormulaBuilderOpen((v) => !v);
+        return;
+      }
+      if (
+        mod &&
+        !e.shiftKey &&
+        key === "a" &&
+        !inInput &&
+        viewMode === "table" &&
+        filteredAndSortedRecords.length > 0
+      ) {
+        e.preventDefault();
+        handleToggleSelectAllVisible();
+        return;
+      }
+
+      // Single-key shortcuts (outside inputs)
+      if (mod || e.altKey || inInput) return;
+
+      if (key === "n" && fields.length > 0) {
+        e.preventDefault();
+        setEditingRecord(null);
+        setDuplicateDraftData(null);
+        setRecordModalOpen(true);
+        return;
+      }
+      if (e.key === "1") {
+        e.preventDefault();
+        setViewMode("table");
+        return;
+      }
+      if (e.key === "2") {
+        e.preventDefault();
+        setViewMode("kanban");
+        return;
+      }
+      if (e.key === "3") {
+        e.preventDefault();
+        setViewMode("calendar");
+        return;
+      }
+      if (key === "v") {
+        e.preventDefault();
+        setViewMode((prev) =>
+          prev === "table" ? "kanban" : prev === "kanban" ? "calendar" : "table"
+        );
+        return;
+      }
+      if (key === "f" && fields.length > 0 && records.length > 0) {
+        e.preventDefault();
+        setFilterBuilderOpen((v) => !v);
+        return;
+      }
+      if (e.key === "=" && fields.length > 0) {
+        e.preventDefault();
+        setFormulaBuilderOpen((v) => !v);
+        return;
+      }
+      if (key === "m") {
+        e.preventDefault();
+        setFieldModalOpen(true);
+        return;
+      }
+      if (key === "r") {
+        e.preventDefault();
+        setRulesModalOpen(true);
+        return;
+      }
+      if (key === "a") {
+        e.preventDefault();
+        setShowArchived((v) => !v);
+        return;
+      }
+      if (e.key === "!" && hasEnabledReminders && !showArchived) {
+        e.preventDefault();
+        setNeedsAttentionOnly((v) => !v);
+        return;
+      }
+
+      // Table row navigation & bulk actions
+      if (viewMode === "table" && filteredAndSortedRecords.length > 0) {
+        if (e.key === "ArrowDown" || key === "j") {
+          e.preventDefault();
+          const idx = filteredAndSortedRecords.findIndex(
+            (r) => r.id === focusedRecordId
+          );
+          const nextIdx =
+            idx < 0
+              ? 0
+              : Math.min(filteredAndSortedRecords.length - 1, idx + 1);
+          setFocusedRecordId(filteredAndSortedRecords[nextIdx].id);
+          return;
+        }
+        if (e.key === "ArrowUp" || key === "k") {
+          e.preventDefault();
+          const idx = filteredAndSortedRecords.findIndex(
+            (r) => r.id === focusedRecordId
+          );
+          const prevIdx = idx <= 0 ? 0 : idx - 1;
+          setFocusedRecordId(filteredAndSortedRecords[prevIdx].id);
+          return;
+        }
+        if (
+          (e.key === "Delete" || e.key === "Backspace") &&
+          selectedRecordIds.size > 0
+        ) {
+          e.preventDefault();
+          setConfirmBulkDelete(true);
+          return;
+        }
+
+        const focusedRec = focusedRecordId
+          ? filteredAndSortedRecords.find((r) => r.id === focusedRecordId) ??
+            null
+          : null;
+        if (!focusedRec) return;
+
+        if (e.key === "Enter") {
+          e.preventDefault();
+          setInspectedRecordId(focusedRec.id);
+        } else if (key === "e") {
+          e.preventDefault();
+          setEditingRecord(focusedRec);
+          setRecordModalOpen(true);
+        } else if (key === "d") {
+          e.preventDefault();
+          void handleDuplicateRecord(focusedRec);
+        } else if (key === "x") {
+          e.preventDefault();
+          handleToggleSelectRecord(focusedRec.id);
+        }
       }
     }
 
@@ -315,6 +447,10 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     confirmBulkDelete,
     fields.length,
     records.length,
+    viewMode,
+    focusedRecordId,
+    selectedRecordIds.size,
+    showArchived,
   ]);
 
   useEffect(() => {
@@ -1185,6 +1321,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
             }}
             onInspect={(rec) => setInspectedRecordId(rec.id)}
             inspectedRecordId={inspectedRecordId}
+            focusedRecordId={focusedRecordId}
             onDelete={(rec) => setConfirmDeleteRecord(rec)}
             onDuplicate={(rec) => void handleDuplicateRecord(rec)}
             onToggleArchive={(rec) => void handleToggleArchive(rec)}

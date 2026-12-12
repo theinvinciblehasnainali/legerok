@@ -89,6 +89,28 @@ export function RecordFormModal({
     [rules, fields, formData, editingRecord]
   );
 
+  useEffect(() => {
+    if (!open) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (pendingWarningSave !== null || saving) return;
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod) return;
+      const key = e.key.toLowerCase();
+      if (key === "s") {
+        e.preventDefault();
+        void handleSave(false);
+      } else if (e.key === "Enter" && e.shiftKey && !editingRecord) {
+        e.preventDefault();
+        void handleSave(true);
+      } else if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        void handleSave(false);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, pendingWarningSave, saving, editingRecord, formData, formLogic]);
+
   function setValue(key: string, value: FieldValue) {
     setFormData((prev) => ({ ...prev, [key]: value }));
     if (errors[key]) {

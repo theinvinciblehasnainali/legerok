@@ -5,6 +5,7 @@ import type { SettingsTab } from "@/components/settings/SettingsModal";
 import { deleteBoards, duplicateBoards, setBoardsPinned } from "@/lib/boards";
 import { getFields } from "@/lib/fields";
 import { notify } from "@/lib/notifications";
+import { isEditableEventTarget } from "@/lib/shortcuts";
 import { getRecords } from "@/lib/records";
 import { getAllRules } from "@/lib/rules/db";
 import { computeActiveReminders, isReminder } from "@/lib/rules/reminders";
@@ -114,6 +115,33 @@ export function BoardList({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [busyAction, setBusyAction] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+
+  // Home keyboard shortcuts (V = toggle Block/List, N = new board)
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (isEditableEventTarget(e.target)) return;
+      if (confirmDeleteOpen) return;
+      const key = e.key.toLowerCase();
+      if (key === "v") {
+        e.preventDefault();
+        setViewMode((prev) => {
+          const next = prev === "block" ? "list" : "block";
+          try {
+            localStorage.setItem(BOARDS_VIEW_KEY, next);
+          } catch {
+            // ignore
+          }
+          return next;
+        });
+      } else if (key === "n") {
+        e.preventDefault();
+        onOpenCreate();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [confirmDeleteOpen, onOpenCreate]);
 
   const recentBoards = useMemo(() => {
     const recentIds = readRecentBoardIds();

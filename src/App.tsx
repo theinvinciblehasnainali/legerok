@@ -19,6 +19,7 @@ import {
   type SettingsTab,
 } from "@/components/settings/SettingsModal";
 import { ShortcutsHelpModal } from "@/components/settings/ShortcutsHelpModal";
+import { QuickSwitcherModal } from "@/components/layout/QuickSwitcherModal";
 import { isEditableEventTarget } from "@/lib/shortcuts";
 
 const ROUTE_STORAGE_KEY = "legerok:last-route:v1";
@@ -79,6 +80,7 @@ function App() {
     initialUi.settingsTab ?? "appearance"
   );
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
   const mainRef = useRef<HTMLElement | null>(null);
 
   const sdk = useMemo(() => createLegeRokSDK(), []);
@@ -206,6 +208,27 @@ function App() {
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+      if (mod && key === "p") {
+        e.preventDefault();
+        setQuickSwitcherOpen((v) => !v);
+        return;
+      }
+      if (mod && key === "b" && !e.shiftKey) {
+        e.preventDefault();
+        window.dispatchEvent(new Event("legerok:toggle-sidebar"));
+        return;
+      }
+      if (mod && e.shiftKey && key === "b") {
+        e.preventDefault();
+        setCreateBoardOpen(true);
+        return;
+      }
+      if (mod && e.shiftKey && key === "i") {
+        e.preventDefault();
+        setImportOpen(true);
+        return;
+      }
       if (mod && e.key === "/") {
         e.preventDefault();
         setShortcutsOpen((v) => !v);
@@ -380,6 +403,18 @@ function App() {
       <ShortcutsHelpModal
         open={shortcutsOpen}
         onClose={() => setShortcutsOpen(false)}
+      />
+
+      <QuickSwitcherModal
+        open={quickSwitcherOpen}
+        boards={boards}
+        activeModules={activeModules}
+        onClose={() => setQuickSwitcherOpen(false)}
+        onNavigate={navigateTo}
+        onOpenCreateBoard={() => setCreateBoardOpen(true)}
+        onOpenImport={() => setImportOpen(true)}
+        onOpenSettings={() => openSettings()}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
       />
 
       <ToastContainer />

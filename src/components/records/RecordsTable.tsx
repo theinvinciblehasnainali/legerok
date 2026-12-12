@@ -44,6 +44,7 @@ interface RecordsTableProps {
   onEdit: (record: RecordItem) => void;
   onInspect?: (record: RecordItem) => void;
   inspectedRecordId?: string | null;
+  focusedRecordId?: string | null;
   onDelete: (record: RecordItem) => void;
   onDuplicate?: (record: RecordItem) => void;
   onToggleArchive?: (record: RecordItem) => void;
@@ -296,6 +297,7 @@ export function RecordsTable({
   onEdit,
   onInspect,
   inspectedRecordId,
+  focusedRecordId,
   onDelete,
   onDuplicate,
   onToggleArchive,
@@ -724,9 +726,10 @@ export function RecordsTable({
               const format = formatting.get(record.id);
               const isSelected = Boolean(selectedIds?.has(record.id));
               const isInspected = inspectedRecordId === record.id;
+              const isFocused = focusedRecordId === record.id;
               // Reminders take visual priority over plain row formatting.
               const rowTint =
-                isSelected || isInspected
+                isSelected || isInspected || isFocused
                   ? "bg-primary/5"
                 : active.length > 0
                   ? REMINDER_COLORS[active[0].config.color].row
@@ -743,7 +746,9 @@ export function RecordsTable({
                     e.preventDefault();
                     openMenuAt(record, e.clientX, e.clientY);
                   }}
-                  className={`hover:bg-muted/30 transition-colors ${rowTint}`}
+                  className={`hover:bg-muted/30 transition-colors ${rowTint} ${
+                    isFocused ? "ring-1 ring-inset ring-primary/40" : ""
+                  }`}
                 >
                   {hasSelection && (
                     <td className="w-11 px-3 py-3 align-top text-center">
