@@ -12,6 +12,7 @@ import {
 import { getFields } from "@/lib/fields";
 import { enrichRecordDataWithFormulas, hasFormula } from "@/lib/formula";
 import { notify } from "@/lib/notifications";
+import { isEditableEventTarget } from "@/lib/shortcuts";
 import {
   createRecord,
   deleteRecord,
@@ -140,6 +141,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
   const [calendarFieldKey, setCalendarFieldKey] = useState("");
   const [sort, setSort] = useState<SortState | null>(null);
   const hydratedBoardRef = useRef<string | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const [fieldModalOpen, setFieldModalOpen] = useState(Boolean(initialSessionUi.fieldModalOpen));
   const [recordModalOpen, setRecordModalOpen] = useState(Boolean(initialSessionUi.recordModalOpen));
@@ -253,6 +255,66 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     inspectedRecordId,
     needsAttentionOnly,
     showArchived,
+  ]);
+
+  // Board keyboard shortcuts
+  useEffect(() => {
+    const anyModalOrDrawerOpen =
+      rulesModalOpen ||
+      fieldModalOpen ||
+      recordModalOpen ||
+      inspectedRecordId !== null ||
+      confirmDeleteRecord !== null ||
+      confirmBulkDelete;
+
+    function onKeyDown(e: KeyboardEvent) {
+      if (anyModalOrDrawerOpen) return;
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+
+      if (
+        (mod && key === "k") ||
+        (!mod && !e.altKey && e.key === "/" && !isEditableEventTarget(e.target))
+      ) {
+        if (searchInputRef.current) {
+          e.preventDefault();
+          searchInputRef.current.focus();
+          searchInputRef.current.select();
+        }
+        return;
+      }
+
+      if (mod && !e.shiftKey && key === "n" && fields.length > 0) {
+        e.preventDefault();
+        setEditingRecord(null);
+        setDuplicateDraftData(null);
+        setRecordModalOpen(true);
+        return;
+      }
+
+      if (mod && e.shiftKey && key === "f" && fields.length > 0 && records.length > 0) {
+        e.preventDefault();
+        setFilterBuilderOpen((v) => !v);
+        return;
+      }
+
+      if (mod && e.shiftKey && key === "e" && fields.length > 0) {
+        e.preventDefault();
+        setFormulaBuilderOpen((v) => !v);
+      }
+    }
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    rulesModalOpen,
+    fieldModalOpen,
+    recordModalOpen,
+    inspectedRecordId,
+    confirmDeleteRecord,
+    confirmBulkDelete,
+    fields.length,
+    records.length,
   ]);
 
   useEffect(() => {
@@ -768,6 +830,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
           <div className="relative flex-1 min-w-[220px] max-w-sm">
             <Search className="size-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
             <Input
+              ref={searchInputRef}
               placeholder="Search records..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}

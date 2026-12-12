@@ -13,6 +13,7 @@ import { computeFormLogic } from "@/lib/rules/formRules";
 import { REMINDER_COLORS, reminderBadgeText } from "@/lib/rules/reminders";
 import type { AnyRule, ReminderRule } from "@/lib/rules/types";
 import { cn } from "cn";
+import { isEditableEventTarget } from "@/lib/shortcuts";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -120,17 +121,6 @@ export function RecordInspectorDrawer({
     setPendingWarningMessages(null);
   }, [record?.id, record?.updated_at]);
 
-  useEffect(() => {
-    if (!open) return;
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    }
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
-
   const formLogic = useMemo(
     () => computeFormLogic(rules, fields, formData, activeRecord),
     [rules, fields, formData, activeRecord]
@@ -140,6 +130,45 @@ export function RecordInspectorDrawer({
     () => JSON.stringify(formData) !== baselineJson,
     [formData, baselineJson]
   );
+
+  useEffect(() => {
+    if (!open) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        onClose();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        if (isDirty && !saving) {
+          void handleSave(false);
+        }
+        return;
+      }
+      const inInput = isEditableEventTarget(e.target);
+      if (
+        (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowUp")) ||
+        (!inInput && !e.ctrlKey && !e.metaKey && e.key === "ArrowLeft")
+      ) {
+        if (onPrev) {
+          e.preventDefault();
+          onPrev();
+        }
+        return;
+      }
+      if (
+        (e.altKey && (e.key === "ArrowRight" || e.key === "ArrowDown")) ||
+        (!inInput && !e.ctrlKey && !e.metaKey && e.key === "ArrowRight")
+      ) {
+        if (onNext) {
+          e.preventDefault();
+          onNext();
+        }
+      }
+    }
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open, onClose, onPrev, onNext, isDirty, saving, formData]);
 
   if (!mounted || !activeRecord) return null;
 
@@ -432,7 +461,7 @@ export function RecordInspectorDrawer({
   return createPortal(
     <div
       className={cn(
-        "fixed inset-0 z-40 flex justify-end bg-black/40 backdrop-blur-[1px] transition-opacity",
+        "fixed inset-0 z-40 flex justify-end p-3 bg-black/40 backdrop-blur-[1px] transition-opacity",
         visible
           ? "opacity-100 duration-200 ease-in"
           : "opacity-0 duration-200 ease-out"
@@ -442,10 +471,10 @@ export function RecordInspectorDrawer({
       <aside
         onClick={(e) => e.stopPropagation()}
         className={cn(
-          "h-full w-full max-w-lg bg-card text-card-foreground border-l border-border shadow-2xl flex flex-col transition-transform",
+          "h-full w-full max-w-lg rounded-2xl border border-border bg-card text-card-foreground shadow-2xl flex flex-col overflow-hidden transition-transform",
           visible
             ? "translate-x-0 duration-200 ease-out"
-            : "translate-x-full duration-200 ease-in"
+            : "translate-x-[calc(100%+1rem)] duration-200 ease-in"
         )}
       >
         {/* Drawer Header */}

@@ -18,6 +18,8 @@ import {
   SettingsModal,
   type SettingsTab,
 } from "@/components/settings/SettingsModal";
+import { ShortcutsHelpModal } from "@/components/settings/ShortcutsHelpModal";
+import { isEditableEventTarget } from "@/lib/shortcuts";
 
 const ROUTE_STORAGE_KEY = "legerok:last-route:v1";
 const APP_UI_STORAGE_KEY = "legerok:app-ui:v1";
@@ -76,6 +78,7 @@ function App() {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(
     initialUi.settingsTab ?? "appearance"
   );
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const mainRef = useRef<HTMLElement | null>(null);
 
   const sdk = useMemo(() => createLegeRokSDK(), []);
@@ -199,6 +202,44 @@ function App() {
     };
   }, [route]);
 
+  // Global keyboard shortcuts
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key === "/") {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+        return;
+      }
+      if (mod && e.key === ",") {
+        e.preventDefault();
+        openSettings();
+        return;
+      }
+      if (mod && e.key === "1") {
+        e.preventDefault();
+        navigateTo({ type: "home" });
+        return;
+      }
+      if (mod && e.key === "2") {
+        e.preventDefault();
+        navigateTo({ type: "modules" });
+        return;
+      }
+      if (
+        !mod &&
+        !e.altKey &&
+        e.key === "?" &&
+        !isEditableEventTarget(e.target)
+      ) {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   const activeModules = useMemo(
     () => AVAILABLE_MODULES.filter((m) => enabledModuleIds.includes(m.id)),
     [enabledModuleIds]
@@ -300,7 +341,10 @@ function App() {
       />
 
       <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden bg-background">
-        <TopBar sectionLabel={sectionLabel} />
+        <TopBar
+          sectionLabel={sectionLabel}
+          onOpenShortcuts={() => setShortcutsOpen(true)}
+        />
         <main ref={mainRef} className="flex-1 overflow-y-auto">{renderMain()}</main>
       </div>
 
@@ -331,6 +375,11 @@ function App() {
         onToggleModule={handleToggleModule}
         onOpenModule={(moduleId) => navigateTo({ type: "module", moduleId })}
         onClose={() => setSettingsOpen(false)}
+      />
+
+      <ShortcutsHelpModal
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
       />
 
       <ToastContainer />
