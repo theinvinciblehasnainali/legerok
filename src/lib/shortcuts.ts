@@ -24,6 +24,8 @@ export const APP_SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ["Ctrl", "Shift", "I"], description: "Import CSV / Excel" },
       { keys: ["Ctrl", "1"], description: "Go to Home" },
       { keys: ["Ctrl", "2"], description: "Go to Modules" },
+      { keys: ["Ctrl", "["], description: "Navigate Back" },
+      { keys: ["Ctrl", "]"], description: "Navigate Forward" },
       { keys: ["Esc"], description: "Close active modal, drawer, or switcher" },
     ],
   },
@@ -39,6 +41,8 @@ export const APP_SHORTCUT_GROUPS: ShortcutGroup[] = [
     items: [
       { keys: ["Ctrl", "K"], description: "Focus record search" },
       { keys: ["/"], description: "Focus record search (outside inputs)" },
+      { keys: ["Ctrl", "Z"], description: "Undo last board action (outside inputs)" },
+      { keys: ["Ctrl", "Y"], description: "Redo last board action (or Ctrl+Shift+Z)" },
       { keys: ["Ctrl", "N"], description: "Add new record" },
       { keys: ["N"], description: "Add new record (outside inputs)" },
       { keys: ["1", "2", "3"], description: "Switch view: Table / Kanban / Calendar" },

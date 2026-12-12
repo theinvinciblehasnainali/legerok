@@ -33,7 +33,7 @@ interface RecordFormModalProps {
   editingRecord: RecordItem | null;
   initialData?: RecordData | null;
   onClose: () => void;
-  onSaved: () => Promise<void>;
+  onSaved: (savedRecord: RecordItem, previousRecord: RecordItem | null) => Promise<void>;
 }
 
 export function RecordFormModal({
@@ -166,12 +166,10 @@ export function RecordFormModal({
         editingRecord,
       });
 
-      if (editingRecord) {
-        await updateRecord(editingRecord.id, normalized);
-      } else {
-        await createRecord(boardId, normalized);
-      }
-      await onSaved();
+      const saved = editingRecord
+        ? await updateRecord(editingRecord.id, normalized)
+        : await createRecord(boardId, normalized);
+      await onSaved(saved, editingRecord);
 
       if (addAnother && !editingRecord) {
         const fresh: RecordData = {};

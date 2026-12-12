@@ -50,7 +50,7 @@ interface RecordInspectorDrawerProps {
   onToggleArchive?: (record: RecordItem) => void;
   onDelete?: (record: RecordItem) => void;
   onClose: () => void;
-  onSaved: () => Promise<void>;
+  onSaved: (savedRecord: RecordItem, previousRecord: RecordItem) => Promise<void>;
 }
 
 const EXIT_DURATION_MS = 210;
@@ -256,10 +256,10 @@ export function RecordInspectorDrawer({
         formData,
         editingRecord: activeRecord,
       });
-      await updateRecord(activeRecord.id, normalized);
+      const updated = await updateRecord(activeRecord.id, normalized);
       setBaselineJson(JSON.stringify(formData));
       notify.success("Record updated");
-      await onSaved();
+      await onSaved(updated, activeRecord);
     } catch (err) {
       console.error("Failed to update record:", err);
       notify.error("Failed to save record", String(err));

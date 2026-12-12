@@ -19,6 +19,7 @@ import {
   deleteRecords,
   getRecords,
   parseRecordData,
+  restoreRecordSnapshot,
   setRecordArchived,
   setRecordsArchived,
   updateRecord,
@@ -67,11 +68,19 @@ import {
   FunctionSquare,
   Pencil,
   Plus,
+  Redo2,
   Search,
   Table2,
   Trash2,
+  Undo2,
   X,
 } from "lucide-react";
+
+interface UndoEntry {
+  label: string;
+  undo: () => Promise<void>;
+  redo: () => Promise<void>;
+}
 
 interface BoardSessionUIState {
   search?: string;
@@ -163,6 +172,9 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
   );
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
+  const [redoStack, setRedoStack] = useState<UndoEntry[]>([]);
+  const [undoBusy, setUndoBusy] = useState(false);
 
   async function loadAll(showLoading = false) {
     if (showLoading) setLoading(true);
@@ -227,6 +239,8 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     setNeedsAttentionOnly(Boolean(savedUi.needsAttentionOnly));
     setShowArchived(Boolean(savedUi.showArchived));
     setSelectedRecordIds(new Set());
+    setUndoStack([]);
+    setRedoStack([]);
     void loadAll(true);
   }, [boardId]);
 
@@ -288,6 +302,20 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
       }
 
       // Modifier shortcuts
+      if (mod && !e.shiftKey && key === "z" && !inInput) {
+        e.preventDefault();
+        void handleUndo();
+        return;
+      }
+      if (
+        mod &&
+        ((!e.shiftKey && key === "y") || (e.shiftKey && key === "z")) &&
+        !inInput
+      ) {
+        e.preventDefault();
+        void handleRedo();
+        return;
+      }
       if (mod && !e.shiftKey && key === "n" && fields.length > 0) {
         e.preventDefault();
         setEditingRecord(null);
@@ -451,6 +479,9 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     focusedRecordId,
     selectedRecordIds.size,
     showArchived,
+    undoStack,
+    redoStack,
+    undoBusy,
   ]);
 
   useEffect(() => {
@@ -610,15 +641,76 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     await onBoardsChanged();
   }
 
+  function pushUndo(entry: UndoEntry) {
+    setUndoStack((prev) => [...prev.slice(-39), entry]);
+    setRedoStack([]);
+  }
+
+  async function handleUndo() {
+    if (undoBusy || undoStack.length === 0) return;
+    const entry = undoStack[undoStack.length - 1];
+    setUndoBusy(true);
+    try {
+      await entry.undo();
+      setUndoStack((prev) => prev.slice(0, -1));
+      setRedoStack((prev) => [...prev.slice(-39), entry]);
+      await loadAll();
+      notify.info(`Undid: ${entry.label}`);
+    } catch (err) {
+      console.error("Undo failed:", err);
+      notify.error("Undo failed", String(err));
+    } finally {
+      setUndoBusy(false);
+    }
+  }
+
+  async function handleRedo() {
+    if (undoBusy || redoStack.length === 0) return;
+    const entry = redoStack[redoStack.length - 1];
+    setUndoBusy(true);
+    try {
+      await entry.redo();
+      setRedoStack((prev) => prev.slice(0, -1));
+      setUndoStack((prev) => [...prev.slice(-39), entry]);
+      await loadAll();
+      notify.info(`Redid: ${entry.label}`);
+    } catch (err) {
+      console.error("Redo failed:", err);
+      notify.error("Redo failed", String(err));
+    } finally {
+      setUndoBusy(false);
+    }
+  }
+
   async function handleDeleteRecordConfirmed() {
     if (!confirmDeleteRecord) return;
-    await deleteRecord(confirmDeleteRecord.id);
+    const snapshot = confirmDeleteRecord;
+    await deleteRecord(snapshot.id);
     setConfirmDeleteRecord(null);
+    pushUndo({
+      label: "Delete record",
+      undo: async () => {
+        await restoreRecordSnapshot(snapshot);
+      },
+      redo: async () => {
+        await deleteRecord(snapshot.id);
+      },
+    });
     await loadAll();
   }
 
   async function handleToggleArchive(rec: RecordItem) {
-    await setRecordArchived(rec.id, !rec.archived_at);
+    const wasArchived = Boolean(rec.archived_at);
+    await setRecordArchived(rec.id, !wasArchived);
+    pushUndo({
+      label: wasArchived ? "Restore record" : "Archive record",
+      undo: async () => {
+        await setRecordArchived(rec.id, wasArchived);
+      },
+      redo: async () => {
+        await setRecordArchived(rec.id, !wasArchived);
+      },
+    });
     await loadAll();
   }
 
@@ -647,7 +739,16 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     }
 
     const warnings = violations.filter((v) => v.severity === "warning");
-    await createRecord(board.id, clonedData);
+    const created = await createRecord(board.id, clonedData);
+    pushUndo({
+      label: "Duplicate record",
+      undo: async () => {
+        await deleteRecord(created.id);
+      },
+      redo: async () => {
+        await restoreRecordSnapshot(created);
+      },
+    });
     await loadAll();
     if (warnings.length > 0) {
       notify.warning("Duplicated with warning", warnings[0].message);
@@ -664,7 +765,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
         selectedRecordIds.has(r.id)
       );
       const pool = [...records];
-      let createdCount = 0;
+      const createdItems: RecordItem[] = [];
       let skippedCount = 0;
 
       for (const rec of selected) {
@@ -687,7 +788,22 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
         }
         const created = await createRecord(board.id, clonedData);
         pool.push(created);
-        createdCount++;
+        createdItems.push(created);
+      }
+
+      const createdCount = createdItems.length;
+      if (createdCount > 0) {
+        pushUndo({
+          label: `Duplicate ${createdCount} ${createdCount === 1 ? "record" : "records"}`,
+          undo: async () => {
+            await deleteRecords(createdItems.map((c) => c.id));
+          },
+          redo: async () => {
+            for (const c of createdItems) {
+              await restoreRecordSnapshot(c);
+            }
+          },
+        });
       }
 
       setSelectedRecordIds(new Set());
@@ -738,7 +854,23 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     setBulkBusy(true);
     try {
       const ids = Array.from(selectedRecordIds);
-      await setRecordsArchived(ids, !showArchived);
+      const targetArchived = !showArchived;
+      const snapshots = records
+        .filter((r) => selectedRecordIds.has(r.id))
+        .map((r) => ({ id: r.id, archived: Boolean(r.archived_at) }));
+      await setRecordsArchived(ids, targetArchived);
+      pushUndo({
+        label: `${targetArchived ? "Archive" : "Restore"} ${ids.length} ${ids.length === 1 ? "record" : "records"}`,
+        undo: async () => {
+          const toArchive = snapshots.filter((s) => s.archived).map((s) => s.id);
+          const toRestore = snapshots.filter((s) => !s.archived).map((s) => s.id);
+          if (toArchive.length > 0) await setRecordsArchived(toArchive, true);
+          if (toRestore.length > 0) await setRecordsArchived(toRestore, false);
+        },
+        redo: async () => {
+          await setRecordsArchived(ids, targetArchived);
+        },
+      });
       setSelectedRecordIds(new Set());
       await loadAll();
       notify.success(
@@ -765,9 +897,21 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     if (selectedRecordIds.size === 0) return;
     setBulkBusy(true);
     setConfirmBulkDelete(false);
-    const count = selectedRecordIds.size;
+    const snapshots = records.filter((r) => selectedRecordIds.has(r.id));
+    const count = snapshots.length;
     try {
-      await deleteRecords(Array.from(selectedRecordIds));
+      await deleteRecords(snapshots.map((s) => s.id));
+      pushUndo({
+        label: `Delete ${count} ${count === 1 ? "record" : "records"}`,
+        undo: async () => {
+          for (const s of snapshots) {
+            await restoreRecordSnapshot(s);
+          }
+        },
+        redo: async () => {
+          await deleteRecords(snapshots.map((s) => s.id));
+        },
+      });
       setSelectedRecordIds(new Set());
       await loadAll();
       notify.success(
@@ -815,7 +959,19 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     if (warnings.length > 0) {
       notify.warning("Saved with warning", warnings[0].message);
     }
+    const beforeData = parseRecordData(record.data);
     await updateRecord(record.id, nextData);
+    const fieldLabel =
+      fields.find((f) => f.key === fieldKey)?.name ?? fieldKey;
+    pushUndo({
+      label: `Edit ${fieldLabel}`,
+      undo: async () => {
+        await updateRecord(record.id, beforeData);
+      },
+      redo: async () => {
+        await updateRecord(record.id, nextData);
+      },
+    });
     await loadAll();
     return true;
   }
@@ -888,6 +1044,37 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1">
+            <Button
+              type="button"
+              variant="outline"
+              size="icon-sm"
+              disabled={undoStack.length === 0 || undoBusy}
+              onClick={() => void handleUndo()}
+              tooltip={
+                undoStack.length > 0
+                  ? `Undo: ${undoStack[undoStack.length - 1].label} (Ctrl+Z)`
+                  : "Nothing to undo (Ctrl+Z)"
+              }
+            >
+              <Undo2 className="size-4" />
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon-sm"
+              disabled={redoStack.length === 0 || undoBusy}
+              onClick={() => void handleRedo()}
+              tooltip={
+                redoStack.length > 0
+                  ? `Redo: ${redoStack[redoStack.length - 1].label} (Ctrl+Y)`
+                  : "Nothing to redo (Ctrl+Y)"
+              }
+            >
+              <Redo2 className="size-4" />
+            </Button>
+          </div>
+
           <Button
             variant="outline"
             size="sm"
@@ -1374,7 +1561,30 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
           setEditingRecord(null);
           setDuplicateDraftData(null);
         }}
-        onSaved={async () => {
+        onSaved={async (saved, prev) => {
+          if (prev) {
+            const beforeData = parseRecordData(prev.data);
+            const afterData = parseRecordData(saved.data);
+            pushUndo({
+              label: "Edit record",
+              undo: async () => {
+                await updateRecord(saved.id, beforeData);
+              },
+              redo: async () => {
+                await updateRecord(saved.id, afterData);
+              },
+            });
+          } else {
+            pushUndo({
+              label: "Add record",
+              undo: async () => {
+                await deleteRecord(saved.id);
+              },
+              redo: async () => {
+                await restoreRecordSnapshot(saved);
+              },
+            });
+          }
           await loadAll();
         }}
       />
@@ -1427,7 +1637,18 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
         onToggleArchive={(rec) => void handleToggleArchive(rec)}
         onDelete={(rec) => setConfirmDeleteRecord(rec)}
         onClose={() => setInspectedRecordId(null)}
-        onSaved={async () => {
+        onSaved={async (saved, prev) => {
+          const beforeData = parseRecordData(prev.data);
+          const afterData = parseRecordData(saved.data);
+          pushUndo({
+            label: "Edit record",
+            undo: async () => {
+              await updateRecord(saved.id, beforeData);
+            },
+            redo: async () => {
+              await updateRecord(saved.id, afterData);
+            },
+          });
           await loadAll();
         }}
       />
@@ -1490,7 +1711,18 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
         onToggleArchive={(rec) => void handleToggleArchive(rec)}
         onDelete={(rec) => setConfirmDeleteRecord(rec)}
         onClose={() => setInspectedRecordId(null)}
-        onSaved={async () => {
+        onSaved={async (saved, prev) => {
+          const beforeData = parseRecordData(prev.data);
+          const afterData = parseRecordData(saved.data);
+          pushUndo({
+            label: "Edit record",
+            undo: async () => {
+              await updateRecord(saved.id, beforeData);
+            },
+            redo: async () => {
+              await updateRecord(saved.id, afterData);
+            },
+          });
           await loadAll();
         }}
       />

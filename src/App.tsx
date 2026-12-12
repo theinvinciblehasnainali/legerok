@@ -23,25 +23,66 @@ import { QuickSwitcherModal } from "@/components/layout/QuickSwitcherModal";
 import { isEditableEventTarget } from "@/lib/shortcuts";
 
 const ROUTE_STORAGE_KEY = "legerok:last-route:v1";
+const NAV_HISTORY_STORAGE_KEY = "legerok:nav-history:v1";
 const APP_UI_STORAGE_KEY = "legerok:app-ui:v1";
 const SCROLL_STORAGE_PREFIX = "legerok:scroll:v1:";
+
+function isValidRoute(parsed: unknown): parsed is ActiveRoute {
+  if (!parsed || typeof parsed !== "object") return false;
+  const r = parsed as Partial<ActiveRoute>;
+  if (r.type === "home" || r.type === "modules") return true;
+  if (r.type === "board" && typeof r.boardId === "string" && r.boardId) return true;
+  if (r.type === "module" && typeof r.moduleId === "string" && r.moduleId) return true;
+  return false;
+}
+
+function routesEqual(a: ActiveRoute, b: ActiveRoute): boolean {
+  if (a.type !== b.type) return false;
+  if (a.type === "board" && b.type === "board") return a.boardId === b.boardId;
+  if (a.type === "module" && b.type === "module") return a.moduleId === b.moduleId;
+  return true;
+}
 
 function loadSavedRoute(): ActiveRoute {
   try {
     const raw = localStorage.getItem(ROUTE_STORAGE_KEY);
     if (!raw) return { type: "home" };
-    const parsed = JSON.parse(raw) as Partial<ActiveRoute>;
-    if (parsed.type === "board" && typeof parsed.boardId === "string" && parsed.boardId) {
-      return { type: "board", boardId: parsed.boardId };
-    }
-    if (parsed.type === "modules") return { type: "modules" };
-    if (parsed.type === "module" && typeof parsed.moduleId === "string" && parsed.moduleId) {
-      return { type: "module", moduleId: parsed.moduleId };
-    }
+    const parsed = JSON.parse(raw);
+    if (isValidRoute(parsed)) return parsed;
   } catch {
     // ignore corrupted storage
   }
   return { type: "home" };
+}
+
+function loadSavedNavHistory(fallbackRoute: ActiveRoute): {
+  history: ActiveRoute[];
+  index: number;
+} {
+  try {
+    const raw = localStorage.getItem(NAV_HISTORY_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as {
+        history?: unknown[];
+        index?: number;
+      };
+      if (Array.isArray(parsed.history)) {
+        const clean = parsed.history.filter(isValidRoute);
+        if (clean.length > 0) {
+          const idx =
+            typeof parsed.index === "number" &&
+            parsed.index >= 0 &&
+            parsed.index < clean.length
+              ? parsed.index
+              : clean.length - 1;
+          return { history: clean, index: idx };
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return { history: [fallbackRoute], index: 0 };
 }
 
 interface AppUiState {
@@ -72,7 +113,18 @@ function App() {
   const [loadingBoards, setLoadingBoards] = useState(true);
   const [loadingModules, setLoadingModules] = useState(true);
   const [enabledModuleIds, setEnabledModuleIds] = useState<string[]>([]);
-  const [route, setRoute] = useState<ActiveRoute>(() => loadSavedRoute());
+  const initialRoute = useMemo(() => loadSavedRoute(), []);
+  const initialNav = useMemo(
+    () => loadSavedNavHistory(initialRoute),
+    [initialRoute]
+  );
+  const [navState, setNavState] = useState<{
+    history: ActiveRoute[];
+    index: number;
+  }>(initialNav);
+  const route = navState.history[navState.index] ?? initialRoute;
+  const canGoBack = navState.index > 0;
+  const canGoForward = navState.index < navState.history.length - 1;
   const [createBoardOpen, setCreateBoardOpen] = useState(Boolean(initialUi.createBoardOpen));
   const [importOpen, setImportOpen] = useState(Boolean(initialUi.importOpen));
   const [settingsOpen, setSettingsOpen] = useState(Boolean(initialUi.settingsOpen));
@@ -120,14 +172,15 @@ function App() {
     return () => clearInterval(timer);
   }, []);
 
-  // Persist active route & app-level modal state across sleep/idle/restarts
+  // Persist active route, nav history & app-level modal state across sleep/idle/restarts
   useEffect(() => {
     try {
       localStorage.setItem(ROUTE_STORAGE_KEY, JSON.stringify(route));
+      localStorage.setItem(NAV_HISTORY_STORAGE_KEY, JSON.stringify(navState));
     } catch {
       // ignore storage quota errors
     }
-  }, [route]);
+  }, [route, navState]);
 
   useEffect(() => {
     try {
@@ -149,7 +202,7 @@ function App() {
   useEffect(() => {
     if (!loadingBoards && route.type === "board") {
       if (!boards.some((b) => b.id === route.boardId)) {
-        setRoute({ type: "home" });
+        navigateTo({ type: "home" });
       }
     }
   }, [loadingBoards, boards, route]);
@@ -157,7 +210,7 @@ function App() {
   useEffect(() => {
     if (!loadingModules && route.type === "module") {
       if (!enabledModuleIds.includes(route.moduleId)) {
-        setRoute({ type: "modules" });
+        navigateTo({ type: "modules" });
       }
     }
   }, [loadingModules, enabledModuleIds, route]);
@@ -249,6 +302,16 @@ function App() {
         navigateTo({ type: "modules" });
         return;
       }
+      if (mod && e.key === "[") {
+        e.preventDefault();
+        goBack();
+        return;
+      }
+      if (mod && e.key === "]") {
+        e.preventDefault();
+        goForward();
+        return;
+      }
       if (
         !mod &&
         !e.altKey &&
@@ -277,7 +340,34 @@ function App() {
     if (next.type === "board") {
       recordBoardVisit(next.boardId);
     }
-    setRoute(next);
+    setNavState((prev) => {
+      const current = prev.history[prev.index];
+      if (current && routesEqual(current, next)) return prev;
+      const truncated = prev.history.slice(0, prev.index + 1);
+      const nextHistory = [...truncated, next].slice(-50);
+      return {
+        history: nextHistory,
+        index: nextHistory.length - 1,
+      };
+    });
+  }
+
+  function goBack() {
+    setNavState((prev) => {
+      if (prev.index <= 0) return prev;
+      const target = prev.history[prev.index - 1];
+      if (target?.type === "board") recordBoardVisit(target.boardId);
+      return { ...prev, index: prev.index - 1 };
+    });
+  }
+
+  function goForward() {
+    setNavState((prev) => {
+      if (prev.index >= prev.history.length - 1) return prev;
+      const target = prev.history[prev.index + 1];
+      if (target?.type === "board") recordBoardVisit(target.boardId);
+      return { ...prev, index: prev.index + 1 };
+    });
   }
 
   const sectionLabel = useMemo(() => {
@@ -297,7 +387,7 @@ function App() {
     await setModuleEnabled(moduleId, enabled);
     await refreshModules();
     if (!enabled && route.type === "module" && route.moduleId === moduleId) {
-      setRoute({ type: "modules" });
+      navigateTo({ type: "modules" });
     }
   }
 
@@ -316,7 +406,9 @@ function App() {
         <ModulesView
           enabledModuleIds={enabledModuleIds}
           onToggleModule={handleToggleModule}
-          onOpenModule={(moduleId) => setRoute({ type: "module", moduleId })}
+          onOpenModule={(moduleId) =>
+            navigateTo({ type: "module", moduleId })
+          }
         />
       );
     }
@@ -330,7 +422,9 @@ function App() {
         <ModulesView
           enabledModuleIds={enabledModuleIds}
           onToggleModule={handleToggleModule}
-          onOpenModule={(moduleId) => setRoute({ type: "module", moduleId })}
+          onOpenModule={(moduleId) =>
+            navigateTo({ type: "module", moduleId })
+          }
         />
       );
     }
@@ -366,6 +460,10 @@ function App() {
       <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden bg-background">
         <TopBar
           sectionLabel={sectionLabel}
+          canGoBack={canGoBack}
+          canGoForward={canGoForward}
+          onGoBack={goBack}
+          onGoForward={goForward}
           onOpenShortcuts={() => setShortcutsOpen(true)}
         />
         <main ref={mainRef} className="flex-1 overflow-y-auto">{renderMain()}</main>

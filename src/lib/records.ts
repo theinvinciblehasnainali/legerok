@@ -145,3 +145,26 @@ export async function bulkCreateRecords(
 
   return count;
 }
+
+export async function restoreRecordSnapshot(
+  snapshot: RecordItem
+): Promise<RecordItem> {
+  const db = await getDb();
+  await db.execute(
+    `INSERT OR REPLACE INTO records (id, board_id, data, archived_at, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    [
+      snapshot.id,
+      snapshot.board_id,
+      snapshot.data,
+      snapshot.archived_at ?? null,
+      snapshot.created_at,
+      snapshot.updated_at,
+    ]
+  );
+  const rows = await db.select<RecordItem[]>(
+    "SELECT * FROM records WHERE id = $1",
+    [snapshot.id]
+  );
+  return rows[0];
+}
