@@ -10,7 +10,7 @@ import {
   updateBoard,
 } from "@/lib/boards";
 import { getFields } from "@/lib/fields";
-import { enrichRecordDataWithFormulas } from "@/lib/formula";
+import { enrichRecordDataWithFormulas, hasFormula } from "@/lib/formula";
 import { notify } from "@/lib/notifications";
 import {
   createRecord,
@@ -728,9 +728,9 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
             >
               <FunctionSquare className="size-3.5" />
               Formulas
-              {fields.some((f) => f.type === "formula") && (
+              {fields.some(hasFormula) && (
                 <span className="ml-0.5 rounded-full bg-background/20 px-1.5 py-0.2 text-xs font-semibold">
-                  {fields.filter((f) => f.type === "formula").length}
+                  {fields.filter(hasFormula).length}
                 </span>
               )}
             </Button>

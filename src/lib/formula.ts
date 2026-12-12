@@ -335,6 +335,76 @@ function formatYMD(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
+function isNumericValue(v: FieldValue): boolean {
+  if (typeof v === "number") return !Number.isNaN(v);
+  if (typeof v === "string") {
+    const trimmed = v.trim();
+    return trimmed !== "" && !Number.isNaN(Number(trimmed));
+  }
+  return false;
+}
+
+function isIsoDateString(v: FieldValue): v is string {
+  return typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v.trim());
+}
+
+function valuesEqual(l: FieldValue, r: FieldValue): boolean {
+  const lEmpty = isEmptyVal(l);
+  const rEmpty = isEmptyVal(r);
+  if (lEmpty && rEmpty) return true;
+  if (lEmpty !== rEmpty) return false;
+  if (typeof l === "boolean" || typeof r === "boolean") {
+    return toBool(l) === toBool(r);
+  }
+  if (isNumericValue(l) && isNumericValue(r)) {
+    return Number(l) === Number(r);
+  }
+  return toStr(l) === toStr(r);
+}
+
+function compareValues(l: FieldValue, r: FieldValue): number {
+  if (isIsoDateString(l) && isIsoDateString(r)) {
+    const d1 = parseDate(l);
+    const d2 = parseDate(r);
+    if (d1 && d2) {
+      if (d1.getTime() < d2.getTime()) return -1;
+      if (d1.getTime() > d2.getTime()) return 1;
+      return 0;
+    }
+  }
+  if (typeof l === "string" && typeof r === "string" && !(isNumericValue(l) && isNumericValue(r))) {
+    return l < r ? -1 : l > r ? 1 : 0;
+  }
+  const n1 = toNum(l);
+  const n2 = toNum(r);
+  return n1 < n2 ? -1 : n1 > n2 ? 1 : 0;
+}
+
+function calcCalendarDaysDiff(d1: Date, d2: Date): number {
+  const utc1 = Date.UTC(d1.getFullYear(), d1.getMonth(), d1.getDate());
+  const utc2 = Date.UTC(d2.getFullYear(), d2.getMonth(), d2.getDate());
+  return Math.round((utc2 - utc1) / 86_400_000);
+}
+
+function calcCalendarYearsDiff(d1: Date, d2: Date): number {
+  let years = d2.getFullYear() - d1.getFullYear();
+  const mDiff = d2.getMonth() - d1.getMonth();
+  if (mDiff < 0 || (mDiff === 0 && d2.getDate() < d1.getDate())) {
+    years--;
+  }
+  return years;
+}
+
+function calcCalendarMonthsDiff(d1: Date, d2: Date): number {
+  let months =
+    (d2.getFullYear() - d1.getFullYear()) * 12 +
+    (d2.getMonth() - d1.getMonth());
+  if (d2.getDate() < d1.getDate()) {
+    months--;
+  }
+  return months;
+}
+
 function evalNode(
   node: ExprNode,
   fields: Field[],
@@ -351,11 +421,11 @@ function evalNode(
       if (!field) {
         throw new Error(`Unknown field '{${node.ref}}'.`);
       }
-      if (field.type === "formula") {
+      if (hasFormula(field)) {
         if (visited.has(field.key)) {
           throw new Error(`Circular formula reference involving '${field.name}'.`);
         }
-        const expr = parseFieldOptions(field.options).formula ?? "";
+        const expr = getFormulaExpression(field);
         if (!expr.trim()) return null;
         const nextVisited = new Set(visited);
         nextVisited.add(field.key);
@@ -412,25 +482,17 @@ function evalNode(
           return toNum(l) % denom;
         }
         case "==":
-          return toStr(l) === toStr(r) && isEmptyVal(l) === isEmptyVal(r);
+          return valuesEqual(l, r);
         case "!=":
-          return !(toStr(l) === toStr(r) && isEmptyVal(l) === isEmptyVal(r));
+          return !valuesEqual(l, r);
         case "<":
-          return typeof l === "string" && typeof r === "string"
-            ? l < r
-            : toNum(l) < toNum(r);
+          return compareValues(l, r) < 0;
         case "<=":
-          return typeof l === "string" && typeof r === "string"
-            ? l <= r
-            : toNum(l) <= toNum(r);
+          return compareValues(l, r) <= 0;
         case ">":
-          return typeof l === "string" && typeof r === "string"
-            ? l > r
-            : toNum(l) > toNum(r);
+          return compareValues(l, r) > 0;
         case ">=":
-          return typeof l === "string" && typeof r === "string"
-            ? l >= r
-            : toNum(l) >= toNum(r);
+          return compareValues(l, r) >= 0;
       }
       return null;
     }
@@ -447,6 +509,41 @@ function evalNode(
           ? evalNode(node.args[2], fields, data, now, visited)
           : null;
       }
+      if (fn === "IFS") {
+        if (node.args.length < 2) {
+          throw new Error("IFS(cond1, val1, ..., [fallback]) expects at least 2 arguments.");
+        }
+        const pairCount = Math.floor(node.args.length / 2);
+        for (let idx = 0; idx < pairCount; idx++) {
+          const cond = toBool(evalNode(node.args[idx * 2], fields, data, now, visited));
+          if (cond) {
+            return evalNode(node.args[idx * 2 + 1], fields, data, now, visited);
+          }
+        }
+        // Optional odd trailing argument acts as else/fallback
+        if (node.args.length % 2 === 1) {
+          return evalNode(node.args[node.args.length - 1], fields, data, now, visited);
+        }
+        return null;
+      }
+      if (fn === "SWITCH") {
+        if (node.args.length < 3) {
+          throw new Error("SWITCH(expr, case1, val1, ..., [default]) expects at least 3 arguments.");
+        }
+        const target = evalNode(node.args[0], fields, data, now, visited);
+        const remaining = node.args.length - 1;
+        const pairCount = Math.floor(remaining / 2);
+        for (let idx = 0; idx < pairCount; idx++) {
+          const k = evalNode(node.args[1 + idx * 2], fields, data, now, visited);
+          if (valuesEqual(target, k)) {
+            return evalNode(node.args[2 + idx * 2], fields, data, now, visited);
+          }
+        }
+        if (remaining % 2 === 1) {
+          return evalNode(node.args[node.args.length - 1], fields, data, now, visited);
+        }
+        return null;
+      }
 
       const args = node.args.map((a) => evalNode(a, fields, data, now, visited));
       switch (fn) {
@@ -462,6 +559,8 @@ function evalNode(
           return args.find((a) => !isEmptyVal(a)) ?? null;
         case "CONCAT":
           return args.map(toStr).join("");
+        case "TEXT":
+          return toStr(args[0] ?? null);
         case "LOWER":
           return toStr(args[0] ?? "").toLowerCase();
         case "UPPER":
@@ -471,9 +570,27 @@ function evalNode(
         case "LEN":
           return Array.isArray(args[0]) ? args[0].length : toStr(args[0] ?? "").length;
         case "CONTAINS":
+        case "HAS": {
+          const needle = toStr(args[1] ?? "").toLowerCase();
+          if (Array.isArray(args[0])) {
+            const trimmedNeedle = needle.trim();
+            return args[0].some((item) => item.toLowerCase() === trimmedNeedle);
+          }
+          return toStr(args[0] ?? "").toLowerCase().includes(needle);
+        }
+        case "COUNT_ITEMS": {
+          const val = args[0] ?? null;
+          if (Array.isArray(val)) return val.length;
+          return isEmptyVal(val) ? 0 : 1;
+        }
+        case "STARTS_WITH":
           return toStr(args[0] ?? "")
             .toLowerCase()
-            .includes(toStr(args[1] ?? "").toLowerCase());
+            .startsWith(toStr(args[1] ?? "").toLowerCase());
+        case "ENDS_WITH":
+          return toStr(args[0] ?? "")
+            .toLowerCase()
+            .endsWith(toStr(args[1] ?? "").toLowerCase());
         case "LEFT":
           return toStr(args[0] ?? "").slice(0, Math.max(0, toNum(args[1] ?? 0)));
         case "RIGHT": {
@@ -481,38 +598,118 @@ function evalNode(
           const n = Math.max(0, toNum(args[1] ?? 0));
           return n === 0 ? "" : s.slice(-n);
         }
+        case "SUBSTRING": {
+          const s = toStr(args[0] ?? "");
+          const start = Math.max(0, Math.trunc(toNum(args[1] ?? 0)));
+          if (args.length >= 3) {
+            const len = Math.max(0, Math.trunc(toNum(args[2] ?? 0)));
+            return s.slice(start, start + len);
+          }
+          return s.slice(start);
+        }
         case "REPLACE":
           return toStr(args[0] ?? "").split(toStr(args[1] ?? "")).join(toStr(args[2] ?? ""));
+        case "SPLIT_GET": {
+          const parts = toStr(args[0] ?? "").split(toStr(args[1] ?? ""));
+          const idx = Math.trunc(toNum(args[2] ?? 0));
+          return idx >= 0 && idx < parts.length ? parts[idx] : "";
+        }
         case "ROUND": {
+          if (isEmptyVal(args[0] ?? null)) return null;
           const factor = 10 ** Math.max(0, Math.round(toNum(args[1] ?? 0)));
           return Math.round(toNum(args[0] ?? 0) * factor) / factor;
         }
         case "FLOOR":
-          return Math.floor(toNum(args[0] ?? 0));
+          return isEmptyVal(args[0] ?? null) ? null : Math.floor(toNum(args[0] ?? 0));
         case "CEIL":
-          return Math.ceil(toNum(args[0] ?? 0));
+          return isEmptyVal(args[0] ?? null) ? null : Math.ceil(toNum(args[0] ?? 0));
         case "ABS":
-          return Math.abs(toNum(args[0] ?? 0));
-        case "MIN":
-          return args.length === 0 ? null : Math.min(...args.map(toNum));
-        case "MAX":
-          return args.length === 0 ? null : Math.max(...args.map(toNum));
+          return isEmptyVal(args[0] ?? null) ? null : Math.abs(toNum(args[0] ?? 0));
+        case "SQRT": {
+          if (isEmptyVal(args[0] ?? null)) return null;
+          const n = toNum(args[0] ?? 0);
+          return n < 0 ? null : Math.sqrt(n);
+        }
+        case "POW": {
+          if (isEmptyVal(args[0] ?? null) || isEmptyVal(args[1] ?? null)) return null;
+          return Math.pow(toNum(args[0] ?? 0), toNum(args[1] ?? 0));
+        }
+        case "CLAMP": {
+          if (isEmptyVal(args[0] ?? null)) return null;
+          const n = toNum(args[0] ?? 0);
+          const lo = toNum(args[1] ?? 0);
+          const hi = toNum(args[2] ?? 0);
+          return Math.min(Math.max(n, Math.min(lo, hi)), Math.max(lo, hi));
+        }
+        case "MIN": {
+          const nums = args.filter((a) => !isEmptyVal(a)).map(toNum);
+          return nums.length === 0 ? null : Math.min(...nums);
+        }
+        case "MAX": {
+          const nums = args.filter((a) => !isEmptyVal(a)).map(toNum);
+          return nums.length === 0 ? null : Math.max(...nums);
+        }
         case "TODAY":
           return formatYMD(now);
         case "NOW":
           return now.toISOString();
+        case "YEAR": {
+          const d = parseDate(args[0] ?? null);
+          return d ? d.getFullYear() : null;
+        }
+        case "MONTH": {
+          const d = parseDate(args[0] ?? null);
+          return d ? d.getMonth() + 1 : null;
+        }
+        case "DAY": {
+          const d = parseDate(args[0] ?? null);
+          return d ? d.getDate() : null;
+        }
+        case "WEEKDAY": {
+          const d = parseDate(args[0] ?? null);
+          if (!d) return null;
+          return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getDay()];
+        }
+        case "AGE": {
+          const dob = parseDate(args[0] ?? null);
+          const asOf = args.length >= 2 ? parseDate(args[1] ?? null) : now;
+          if (!dob || !asOf) return null;
+          return calcCalendarYearsDiff(dob, asOf);
+        }
         case "DAYS_BETWEEN": {
           const d1 = parseDate(args[0] ?? null);
           const d2 = parseDate(args[1] ?? null);
           if (!d1 || !d2) return null;
-          const msPerDay = 86_400_000;
-          return Math.round((d2.getTime() - d1.getTime()) / msPerDay);
+          return calcCalendarDaysDiff(d1, d2);
+        }
+        case "DATE_DIFF": {
+          const d1 = parseDate(args[0] ?? null);
+          const d2 = parseDate(args[1] ?? null);
+          if (!d1 || !d2) return null;
+          const unit = toStr(args[2] ?? "days").trim().toLowerCase();
+          if (unit === "year" || unit === "years") return calcCalendarYearsDiff(d1, d2);
+          if (unit === "month" || unit === "months") return calcCalendarMonthsDiff(d1, d2);
+          if (unit === "hour" || unit === "hours") {
+            return Math.round(((d2.getTime() - d1.getTime()) / 3_600_000) * 100) / 100;
+          }
+          if (unit === "minute" || unit === "minutes") {
+            return Math.round((d2.getTime() - d1.getTime()) / 60_000);
+          }
+          return calcCalendarDaysDiff(d1, d2);
         }
         case "DATE_ADD": {
           const d = parseDate(args[0] ?? null);
           if (!d) return null;
+          const amount = Math.round(toNum(args[1] ?? 0));
+          const unit = toStr(args[2] ?? "days").trim().toLowerCase();
           const next = new Date(d.getTime());
-          next.setDate(next.getDate() + Math.round(toNum(args[1] ?? 0)));
+          if (unit === "year" || unit === "years") {
+            next.setFullYear(next.getFullYear() + amount);
+          } else if (unit === "month" || unit === "months") {
+            next.setMonth(next.getMonth() + amount);
+          } else {
+            next.setDate(next.getDate() + amount);
+          }
           return formatYMD(next);
         }
         default:
@@ -520,6 +717,132 @@ function evalNode(
       }
     }
   }
+}
+
+export function hasFormula(field: Field): boolean {
+  if (field.type === "formula") return true;
+  const expr = parseFieldOptions(field.options).formula;
+  return typeof expr === "string" && expr.trim().length > 0;
+}
+
+export function getFormulaExpression(field: Field): string {
+  return parseFieldOptions(field.options).formula ?? "";
+}
+
+const FUNCTION_SPECS: Record<string, { min: number; max?: number }> = {
+  IF: { min: 2, max: 3 },
+  IFS: { min: 2 },
+  SWITCH: { min: 3 },
+  AND: { min: 1 },
+  OR: { min: 1 },
+  NOT: { min: 1, max: 1 },
+  IS_EMPTY: { min: 1, max: 1 },
+  COALESCE: { min: 1 },
+  CONCAT: { min: 1 },
+  TEXT: { min: 1, max: 1 },
+  LOWER: { min: 1, max: 1 },
+  UPPER: { min: 1, max: 1 },
+  TRIM: { min: 1, max: 1 },
+  LEN: { min: 1, max: 1 },
+  CONTAINS: { min: 2, max: 2 },
+  HAS: { min: 2, max: 2 },
+  COUNT_ITEMS: { min: 1, max: 1 },
+  STARTS_WITH: { min: 2, max: 2 },
+  ENDS_WITH: { min: 2, max: 2 },
+  LEFT: { min: 2, max: 2 },
+  RIGHT: { min: 2, max: 2 },
+  SUBSTRING: { min: 2, max: 3 },
+  REPLACE: { min: 3, max: 3 },
+  SPLIT_GET: { min: 3, max: 3 },
+  ROUND: { min: 1, max: 2 },
+  FLOOR: { min: 1, max: 1 },
+  CEIL: { min: 1, max: 1 },
+  ABS: { min: 1, max: 1 },
+  SQRT: { min: 1, max: 1 },
+  POW: { min: 2, max: 2 },
+  CLAMP: { min: 3, max: 3 },
+  MIN: { min: 1 },
+  MAX: { min: 1 },
+  TODAY: { min: 0, max: 0 },
+  NOW: { min: 0, max: 0 },
+  YEAR: { min: 1, max: 1 },
+  MONTH: { min: 1, max: 1 },
+  DAY: { min: 1, max: 1 },
+  WEEKDAY: { min: 1, max: 1 },
+  AGE: { min: 1, max: 2 },
+  DAYS_BETWEEN: { min: 2, max: 2 },
+  DATE_DIFF: { min: 2, max: 3 },
+  DATE_ADD: { min: 2, max: 3 },
+};
+
+function collectAstRefsAndValidateCalls(
+  node: ExprNode,
+  refs: Set<string>
+): void {
+  switch (node.kind) {
+    case "literal":
+      return;
+    case "field":
+      refs.add(node.ref);
+      return;
+    case "unary":
+      collectAstRefsAndValidateCalls(node.arg, refs);
+      return;
+    case "binary":
+      collectAstRefsAndValidateCalls(node.left, refs);
+      collectAstRefsAndValidateCalls(node.right, refs);
+      return;
+    case "call": {
+      const spec = FUNCTION_SPECS[node.name];
+      if (!spec) {
+        throw new Error(`Unknown function '${node.name}()'.`);
+      }
+      if (node.args.length < spec.min) {
+        throw new Error(
+          `${node.name}() expects at least ${spec.min} argument${spec.min === 1 ? "" : "s"}.`
+        );
+      }
+      if (spec.max !== undefined && node.args.length > spec.max) {
+        throw new Error(
+          `${node.name}() expects at most ${spec.max} argument${spec.max === 1 ? "" : "s"}.`
+        );
+      }
+      for (const arg of node.args) {
+        collectAstRefsAndValidateCalls(arg, refs);
+      }
+    }
+  }
+}
+
+function hasCycleToTarget(
+  fieldKey: string,
+  targetKey: string,
+  fields: Field[],
+  seen: Set<string>
+): boolean {
+  if (fieldKey === targetKey) return true;
+  if (seen.has(fieldKey)) return false;
+  seen.add(fieldKey);
+
+  const field = fields.find((f) => f.key === fieldKey);
+  if (!field || !hasFormula(field)) return false;
+  const expr = getFormulaExpression(field);
+  if (!expr.trim()) return false;
+
+  try {
+    const ast = parseExpression(tokenize(expr));
+    const refs = new Set<string>();
+    collectAstRefsAndValidateCalls(ast, refs);
+    for (const ref of refs) {
+      const resolved = resolveField(fields, ref);
+      if (resolved && hasCycleToTarget(resolved.key, targetKey, fields, seen)) {
+        return true;
+      }
+    }
+  } catch {
+    return false;
+  }
+  return false;
 }
 
 export function validateFormula(
@@ -532,20 +855,30 @@ export function validateFormula(
   }
   try {
     const tokens = tokenize(expr);
-    parseExpression(tokens);
-    // Check field references exist & no self-reference
-    for (const t of tokens) {
-      if (t.type === "field") {
-        const resolved = resolveField(fields, t.ref);
-        if (!resolved) {
-          return { ok: false, error: `Unknown field '{${t.ref}}'.` };
-        }
-        if (currentFieldKey && resolved.key === currentFieldKey) {
-          return {
-            ok: false,
-            error: "A formula field cannot reference itself.",
-          };
-        }
+    const ast = parseExpression(tokens);
+    const refs = new Set<string>();
+    collectAstRefsAndValidateCalls(ast, refs);
+
+    for (const ref of refs) {
+      const resolved = resolveField(fields, ref);
+      if (!resolved) {
+        return { ok: false, error: `Unknown field '{${ref}}'.` };
+      }
+      if (currentFieldKey && resolved.key === currentFieldKey) {
+        return {
+          ok: false,
+          error: "A formula field cannot reference itself.",
+        };
+      }
+      if (
+        currentFieldKey &&
+        hasFormula(resolved) &&
+        hasCycleToTarget(resolved.key, currentFieldKey, fields, new Set())
+      ) {
+        return {
+          ok: false,
+          error: `Circular reference: '{${resolved.name}}' already depends on this column.`,
+        };
       }
     }
     return { ok: true };
@@ -583,12 +916,12 @@ export function enrichRecordDataWithFormulas(
   rawData: RecordData,
   now = new Date()
 ): RecordData {
-  const formulaFields = fields.filter((f) => f.type === "formula");
+  const formulaFields = fields.filter(hasFormula);
   if (formulaFields.length === 0) return rawData;
 
   const out: RecordData = { ...rawData };
   for (const ff of formulaFields) {
-    const expr = parseFieldOptions(ff.options).formula ?? "";
+    const expr = getFormulaExpression(ff);
     if (!expr.trim()) {
       out[ff.key] = null;
       continue;
@@ -602,15 +935,17 @@ export function enrichRecordDataWithFormulas(
 
 export const FORMULA_FUNCTIONS_HELP = [
   "IF(cond, a, b)",
-  "AND / OR / NOT",
-  "IS_EMPTY(x)",
-  "COALESCE(a, b)",
-  "CONCAT(a, b)",
-  "LOWER / UPPER / TRIM",
-  "CONTAINS(text, sub)",
-  "ROUND(n, d)",
-  "MIN / MAX / ABS",
+  "IFS(c1, v1, c2, v2, else)",
+  "SWITCH(x, k1, v1, ..., def)",
+  "AGE(dob)",
+  "DATE_DIFF(d1, d2, unit)",
+  "DATE_ADD(d, n, unit)",
+  "YEAR / MONTH / DAY",
   "TODAY() / NOW()",
-  "DAYS_BETWEEN(d1, d2)",
-  "DATE_ADD(d, days)",
+  "ROUND(n, d)",
+  "POW / SQRT / CLAMP",
+  "MIN / MAX / ABS",
+  "CONCAT / SPLIT_GET / TEXT",
+  "HAS(list, item) / CONTAINS",
+  "IS_EMPTY / COALESCE",
 ];

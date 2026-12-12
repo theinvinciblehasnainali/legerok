@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import type { Field, FieldValue, RecordData, RecordItem } from "@/types";
 import type { SummaryOp } from "@/lib/boards";
 import { parseFieldOptions } from "@/lib/fields";
-import { enrichRecordDataWithFormulas } from "@/lib/formula";
+import { enrichRecordDataWithFormulas, hasFormula } from "@/lib/formula";
 import { parseRecordData } from "@/lib/records";
 import { computeFormLogic } from "@/lib/rules/formRules";
 import { REMINDER_COLORS, reminderBadgeText } from "@/lib/rules/reminders";
@@ -174,7 +174,7 @@ function renderReadOnlyCell(field: Field, data: RecordData) {
     );
   }
 
-  if (field.type === "formula") {
+  if (hasFormula(field)) {
     if (typeof val === "boolean") {
       return (
         <span
@@ -191,9 +191,40 @@ function renderReadOnlyCell(field: Field, data: RecordData) {
         <span className="text-xs font-mono text-destructive">{val}</span>
       );
     }
+    if (typeof val === "number" && !Number.isNaN(val)) {
+      const decimals = parseFieldOptions(field.options).decimals;
+      const formatted =
+        decimals !== undefined
+          ? val.toLocaleString(undefined, {
+              minimumFractionDigits: decimals,
+              maximumFractionDigits: decimals,
+            })
+          : val.toLocaleString(undefined, { maximumFractionDigits: 5 });
+      return (
+        <span className="line-clamp-2 max-w-[260px] break-words font-mono text-xs tabular-nums">
+          {formatted}
+        </span>
+      );
+    }
     return (
       <span className="line-clamp-2 max-w-[260px] break-words font-mono text-xs">
         {String(val)}
+      </span>
+    );
+  }
+
+  if (field.type === "number" && typeof val === "number" && !Number.isNaN(val)) {
+    const decimals = parseFieldOptions(field.options).decimals;
+    const formatted =
+      decimals !== undefined
+        ? val.toLocaleString(undefined, {
+            minimumFractionDigits: decimals,
+            maximumFractionDigits: decimals,
+          })
+        : val.toLocaleString(undefined, { maximumFractionDigits: 5 });
+    return (
+      <span className="line-clamp-2 max-w-[260px] break-words tabular-nums">
+        {formatted}
       </span>
     );
   }
@@ -205,10 +236,11 @@ function renderReadOnlyCell(field: Field, data: RecordData) {
   );
 }
 
-function formatSummaryNumber(n: number): string {
-  return Number.isInteger(n)
+function formatSummaryNumber(n: number, decimals?: number): string {
+  const maxDigits = decimals ?? 5;
+  return Number.isInteger(n) && decimals === undefined
     ? n.toLocaleString()
-    : n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+    : n.toLocaleString(undefined, { maximumFractionDigits: maxDigits });
 }
 
 function computeSummaryValue(
@@ -242,11 +274,12 @@ function computeSummaryValue(
   if (op === "filled") return `${filled}`;
   if (op === "empty") return `${records.length - filled}`;
   if (nums.length === 0) return "—";
-  if (op === "sum") return formatSummaryNumber(nums.reduce((a, b) => a + b, 0));
+  const decimals = parseFieldOptions(field.options).decimals;
+  if (op === "sum") return formatSummaryNumber(nums.reduce((a, b) => a + b, 0), decimals);
   if (op === "avg")
-    return formatSummaryNumber(nums.reduce((a, b) => a + b, 0) / nums.length);
-  if (op === "min") return formatSummaryNumber(Math.min(...nums));
-  if (op === "max") return formatSummaryNumber(Math.max(...nums));
+    return formatSummaryNumber(nums.reduce((a, b) => a + b, 0) / nums.length, decimals);
+  if (op === "min") return formatSummaryNumber(Math.min(...nums), decimals);
+  if (op === "max") return formatSummaryNumber(Math.max(...nums), decimals);
   return "";
 }
 
@@ -394,7 +427,13 @@ export function RecordsTable({
         normalized = null;
       } else {
         const num = Number(raw);
-        normalized = Number.isNaN(num) ? null : num;
+        if (Number.isNaN(num)) {
+          normalized = null;
+        } else {
+          const decimals = parseFieldOptions(field.options).decimals;
+          normalized =
+            decimals !== undefined ? Number(num.toFixed(decimals)) : num;
+        }
       }
     }
 
@@ -407,7 +446,10 @@ export function RecordsTable({
           const data = parseRecordData(record.data);
           const logic = computeFormLogic(rules, fields, data, record);
           const editable = fields.filter(
-            (f) => f.type !== "checkbox" && !logic.hidden.has(f.key)
+            (f) =>
+              f.type !== "checkbox" &&
+              !hasFormula(f) &&
+              !logic.hidden.has(f.key)
           );
           const idx = editable.findIndex((f) => f.key === field.key);
           const nextField = editable[idx + advanceDir];
@@ -563,7 +605,13 @@ export function RecordsTable({
       <Input
         autoFocus
         type={inputType}
-        step={field.type === "number" ? "any" : undefined}
+        step={
+          field.type === "number"
+            ? options.decimals === 0
+              ? "1"
+              : "any"
+            : undefined
+        }
         value={String(draftValue ?? "")}
         onChange={(e) => setDraftValue(e.target.value)}
         onBlur={() => {
@@ -717,7 +765,7 @@ export function RecordsTable({
                     const canInlineEdit =
                       Boolean(onInlineSave) &&
                       !isHidden &&
-                      field.type !== "formula";
+                      !hasFormula(field);
 
                     return (
                       <td
@@ -826,7 +874,7 @@ export function RecordsTable({
                     { value: "count", label: "Count" },
                     { value: "filled", label: "Filled" },
                     { value: "empty", label: "Empty" },
-                    ...(field.type === "number" || field.type === "formula"
+                    ...(field.type === "number" || hasFormula(field)
                       ? ([
                           { value: "sum", label: "Sum" },
                           { value: "avg", label: "Avg" },

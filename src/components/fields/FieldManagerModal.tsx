@@ -7,6 +7,7 @@ import {
   reorderFields,
   updateField,
 } from "@/lib/fields";
+import { hasFormula } from "@/lib/formula";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -50,6 +51,7 @@ export function FieldManagerModal({
   const [name, setName] = useState("");
   const [type, setType] = useState<FieldType>("text");
   const [choicesText, setChoicesText] = useState("");
+  const [decimalsOption, setDecimalsOption] = useState<string>("auto");
   const [required, setRequired] = useState(false);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<Field | null>(null);
@@ -59,6 +61,7 @@ export function FieldManagerModal({
     setName("");
     setType("text");
     setChoicesText("");
+    setDecimalsOption("auto");
     setRequired(false);
   }
 
@@ -68,6 +71,9 @@ export function FieldManagerModal({
     setType(field.type);
     const opts = parseFieldOptions(field.options);
     setChoicesText((opts.choices ?? []).join("\n"));
+    setDecimalsOption(
+      opts.decimals !== undefined ? String(opts.decimals) : "auto"
+    );
     setRequired(field.required === 1);
   }
 
@@ -77,6 +83,9 @@ export function FieldManagerModal({
 
     setSaving(true);
     try {
+      const existingOpts = editingField
+        ? parseFieldOptions(editingField.options)
+        : {};
       const isSelect = type === "single_select" || type === "multi_select";
       const choices = isSelect
         ? choicesText
@@ -84,7 +93,13 @@ export function FieldManagerModal({
             .map((c) => c.trim())
             .filter(Boolean)
         : [];
-      const options = isSelect ? { choices } : null;
+      const nextOpts: Record<string, unknown> = {};
+      if (existingOpts.formula) nextOpts.formula = existingOpts.formula;
+      if (isSelect) nextOpts.choices = choices;
+      if (type === "number" && decimalsOption !== "auto") {
+        nextOpts.decimals = Number(decimalsOption);
+      }
+      const options = Object.keys(nextOpts).length > 0 ? nextOpts : null;
 
       if (editingField) {
         await updateField(editingField.id, {
@@ -168,8 +183,14 @@ export function FieldManagerModal({
                       <p className="text-xs text-muted-foreground">
                         {field.type === "formula"
                           ? "Formula (managed via Formula Builder)"
-                          : FIELD_TYPES.find((t) => t.value === field.type)
-                              ?.label ?? field.type}
+                          : `${FIELD_TYPES.find((t) => t.value === field.type)?.label ?? field.type}${
+                              field.type === "number" &&
+                              parseFieldOptions(field.options).decimals !== undefined
+                                ? parseFieldOptions(field.options).decimals === 0
+                                  ? " · Integer"
+                                  : ` · ${parseFieldOptions(field.options).decimals} decimals`
+                                : ""
+                            }${hasFormula(field) ? " · Formula" : ""}`}
                       </p>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
@@ -257,6 +278,27 @@ export function FieldManagerModal({
                 options={FIELD_TYPES}
               />
             </div>
+
+            {type === "number" && (
+              <div className="space-y-1.5">
+                <Label htmlFor="field-decimals">Decimal precision</Label>
+                <Select
+                  id="field-decimals"
+                  value={decimalsOption}
+                  onValueChange={setDecimalsOption}
+                  disabled={saving}
+                  options={[
+                    { value: "auto", label: "Auto (any decimal)" },
+                    { value: "0", label: "0 (Integer only)" },
+                    { value: "1", label: "1 decimal place (0.0)" },
+                    { value: "2", label: "2 decimal places (0.00)" },
+                    { value: "3", label: "3 decimal places (0.000)" },
+                    { value: "4", label: "4 decimal places (0.0000)" },
+                    { value: "5", label: "5 decimal places (0.00000)" },
+                  ]}
+                />
+              </div>
+            )}
 
             {(type === "single_select" || type === "multi_select") && (
               <div className="space-y-1.5">

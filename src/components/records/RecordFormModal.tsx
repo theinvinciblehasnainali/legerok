@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Field, FieldValue, RecordData, RecordItem } from "@/types";
 import { parseFieldOptions } from "@/lib/fields";
-import { evaluateFormula } from "@/lib/formula";
+import { evaluateFormula, getFormulaExpression, hasFormula } from "@/lib/formula";
 import { notify } from "@/lib/notifications";
 import { createRecord, parseRecordData, updateRecord } from "@/lib/records";
 import {
@@ -234,18 +234,29 @@ export function RecordFormModal({
     setPendingWarningSave(null);
     setSaving(true);
     try {
-      // Normalize number fields & strip computed formula fields
+      // Normalize number fields & preserve/strip computed formula fields
       const normalized: RecordData = { ...formData };
+      const existingData = editingRecord ? parseRecordData(editingRecord.data) : null;
       for (const f of fields) {
-        if (f.type === "formula") {
-          delete normalized[f.key];
+        if (hasFormula(f)) {
+          if (existingData && existingData[f.key] !== undefined) {
+            normalized[f.key] = existingData[f.key];
+          } else {
+            delete normalized[f.key];
+          }
         } else if (f.type === "number") {
           const raw = normalized[f.key];
           if (raw === "" || raw === null || raw === undefined) {
             normalized[f.key] = null;
           } else {
             const num = Number(raw);
-            normalized[f.key] = Number.isNaN(num) ? null : num;
+            if (Number.isNaN(num)) {
+              normalized[f.key] = null;
+            } else {
+              const decimals = parseFieldOptions(f.options).decimals;
+              normalized[f.key] =
+                decimals !== undefined ? Number(num.toFixed(decimals)) : num;
+            }
           }
         }
       }
@@ -280,6 +291,27 @@ export function RecordFormModal({
     const val = formData[field.key];
     const opts = parseFieldOptions(field.options);
 
+    if (hasFormula(field)) {
+      const expr = getFormulaExpression(field);
+      const res = evaluateFormula(expr, fields, formData);
+      const display = res.error
+        ? `#ERR: ${res.error}`
+        : res.value === null || res.value === undefined || res.value === ""
+          ? "—"
+          : typeof res.value === "boolean"
+            ? res.value
+              ? "Yes"
+              : "No"
+            : typeof res.value === "number" && opts.decimals !== undefined
+              ? res.value.toFixed(opts.decimals)
+              : String(res.value);
+      return (
+        <div className="rounded-xl border border-border bg-muted/30 px-3 py-2 font-mono text-xs text-muted-foreground">
+          {display}
+        </div>
+      );
+    }
+
     switch (field.type) {
       case "long_text":
         return (
@@ -296,7 +328,7 @@ export function RecordFormModal({
           <Input
             id={`rec-${field.key}`}
             type="number"
-            step="any"
+            step={opts.decimals === 0 ? "1" : "any"}
             value={val === null || val === undefined ? "" : String(val)}
             onChange={(e) => setValue(field.key, e.target.value)}
           />
