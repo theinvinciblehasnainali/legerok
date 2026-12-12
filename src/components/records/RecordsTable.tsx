@@ -23,6 +23,7 @@ import {
   Check,
   Copy,
   MoreHorizontal,
+  PanelRightOpen,
   Pencil,
   Trash2,
   X,
@@ -41,6 +42,8 @@ interface RecordsTableProps {
   sort: SortState | null;
   onToggleSort: (fieldKey: string) => void;
   onEdit: (record: RecordItem) => void;
+  onInspect?: (record: RecordItem) => void;
+  inspectedRecordId?: string | null;
   onDelete: (record: RecordItem) => void;
   onDuplicate?: (record: RecordItem) => void;
   onToggleArchive?: (record: RecordItem) => void;
@@ -291,6 +294,8 @@ export function RecordsTable({
   sort,
   onToggleSort,
   onEdit,
+  onInspect,
+  inspectedRecordId,
   onDelete,
   onDuplicate,
   onToggleArchive,
@@ -718,9 +723,11 @@ export function RecordsTable({
               const active = reminders.get(record.id) ?? [];
               const format = formatting.get(record.id);
               const isSelected = Boolean(selectedIds?.has(record.id));
+              const isInspected = inspectedRecordId === record.id;
               // Reminders take visual priority over plain row formatting.
-              const rowTint = isSelected
-                ? "bg-primary/5"
+              const rowTint =
+                isSelected || isInspected
+                  ? "bg-primary/5"
                 : active.length > 0
                   ? REMINDER_COLORS[active[0].config.color].row
                   : format?.row
@@ -918,6 +925,20 @@ export function RecordsTable({
             style={{ left: rowMenu.x, top: rowMenu.y }}
             className="fixed z-50 w-48 rounded-xl border border-border bg-popover p-1.5 shadow-lg text-sm text-popover-foreground"
           >
+            {onInspect && (
+              <button
+                type="button"
+                onClick={() => {
+                  const rec = rowMenu.record;
+                  setRowMenu(null);
+                  onInspect(rec);
+                }}
+                className="w-full flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left hover:bg-accent hover:text-accent-foreground transition-colors"
+              >
+                <PanelRightOpen className="size-3.5 text-muted-foreground" />
+                <span>Inspect record</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {

@@ -6,10 +6,12 @@ import { notify } from "@/lib/notifications";
 import { createRecord, parseRecordData, updateRecord } from "@/lib/records";
 import {
   applyDefaultRules,
-  computeDuplicateViolations,
   computeFormLogic,
-  computeViolations,
 } from "@/lib/rules/formRules";
+import {
+  normalizeRecordFormData,
+  validateRecordForm,
+} from "@/lib/recordForm";
 import type { AnyRule } from "@/lib/rules/types";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -105,161 +107,42 @@ export function RecordFormModal({
     }
   }
 
-  function validate(ignoreWarnings: boolean): boolean {
-    const nextErrors: { [key: string]: string } = {};
-    const nextWarnings: { [key: string]: string } = {};
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    const phoneRegex = /^[+\d\s().-]{5,}$/;
-
-    for (const f of fields) {
-      if (formLogic.hidden.has(f.key)) continue;
-
-      const val = formData[f.key];
-      const isEmpty =
-        val === undefined ||
-        val === null ||
-        (typeof val === "string" && val.trim() === "") ||
-        (Array.isArray(val) && val.length === 0);
-
-      const isRequired = f.required === 1 || formLogic.required.has(f.key);
-      if (isRequired && isEmpty) {
-        nextErrors[f.key] = `${f.name} is required`;
-        continue;
-      }
-
-      if (isEmpty || typeof val !== "string") continue;
-      const trimmed = val.trim();
-
-      if (f.type === "email" && !emailRegex.test(trimmed)) {
-        nextErrors[f.key] = "Enter a valid email address";
-      } else if (f.type === "url") {
-        try {
-          const parsed = new URL(trimmed);
-          if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-            nextErrors[f.key] = "URL must start with http:// or https://";
-          }
-        } catch {
-          nextErrors[f.key] = "Enter a valid URL (e.g. https://example.com)";
-        }
-      } else if (f.type === "phone" && !phoneRegex.test(trimmed)) {
-        nextErrors[f.key] = "Enter a valid phone number";
-      }
-    }
-
-    const violations = [
-      ...computeViolations(
-        rules,
-        fields,
-        formData,
-        editingRecord,
-        formLogic.hidden
-      ),
-      ...computeDuplicateViolations(
-        rules,
-        fields,
-        formData,
-        records,
-        editingRecord,
-        formLogic.hidden
-      ),
-    ];
-    const generalErrors: string[] = [];
-    const warningMessages: string[] = [];
-
-    for (const v of violations) {
-      if (v.severity === "error") {
-        if (v.targetField) {
-          nextErrors[v.targetField] ??= v.message;
-        } else {
-          generalErrors.push(v.message);
-        }
-      } else {
-        if (v.targetField) {
-          nextWarnings[v.targetField] ??= v.message;
-        }
-        warningMessages.push(v.message);
-      }
-    }
-
-    setErrors(nextErrors);
-    setWarnings(nextWarnings);
-
-    if (generalErrors.length > 0) {
-      notify.error("Cannot save record", generalErrors[0]);
-    }
-
-    if (Object.keys(nextErrors).length > 0 || generalErrors.length > 0) {
-      return false;
-    }
-
-    if (!ignoreWarnings && warningMessages.length > 0) {
-      return false;
-    }
-
-    return true;
-  }
-
   async function handleSave(addAnother: boolean, ignoreWarnings = false) {
-    const violations = [
-      ...computeViolations(
-        rules,
-        fields,
-        formData,
-        editingRecord,
-        formLogic.hidden
-      ),
-      ...computeDuplicateViolations(
-        rules,
-        fields,
-        formData,
-        records,
-        editingRecord,
-        formLogic.hidden
-      ),
-    ];
-    const isValid = validate(ignoreWarnings);
-    if (!isValid) {
-      if (!ignoreWarnings) {
-        const hasError = violations.some((v) => v.severity === "error");
-        const warningMessages = violations
-          .filter((v) => v.severity === "warning")
-          .map((v) => v.message);
-        if (!hasError && warningMessages.length > 0) {
-          setPendingWarningSave({ addAnother, messages: warningMessages });
-        }
-      }
+    const result = validateRecordForm({
+      fields,
+      records,
+      rules,
+      formData,
+      editingRecord,
+      hiddenFields: formLogic.hidden,
+      requiredFields: formLogic.required,
+    });
+    setErrors(result.errors);
+    setWarnings(result.warnings);
+
+    if (result.generalErrors.length > 0) {
+      notify.error("Cannot save record", result.generalErrors[0]);
+    }
+
+    const hasHardErrors =
+      Object.keys(result.errors).length > 0 || result.generalErrors.length > 0;
+    if (hasHardErrors) {
+      return;
+    }
+
+    if (!ignoreWarnings && result.warningMessages.length > 0) {
+      setPendingWarningSave({ addAnother, messages: result.warningMessages });
       return;
     }
 
     setPendingWarningSave(null);
     setSaving(true);
     try {
-      // Normalize number fields & preserve/strip computed formula fields
-      const normalized: RecordData = { ...formData };
-      const existingData = editingRecord ? parseRecordData(editingRecord.data) : null;
-      for (const f of fields) {
-        if (hasFormula(f)) {
-          if (existingData && existingData[f.key] !== undefined) {
-            normalized[f.key] = existingData[f.key];
-          } else {
-            delete normalized[f.key];
-          }
-        } else if (f.type === "number") {
-          const raw = normalized[f.key];
-          if (raw === "" || raw === null || raw === undefined) {
-            normalized[f.key] = null;
-          } else {
-            const num = Number(raw);
-            if (Number.isNaN(num)) {
-              normalized[f.key] = null;
-            } else {
-              const decimals = parseFieldOptions(f.options).decimals;
-              normalized[f.key] =
-                decimals !== undefined ? Number(num.toFixed(decimals)) : num;
-            }
-          }
-        }
-      }
+      const normalized = normalizeRecordFormData({
+        fields,
+        formData,
+        editingRecord,
+      });
 
       if (editingRecord) {
         await updateRecord(editingRecord.id, normalized);

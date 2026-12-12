@@ -35,6 +35,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Tooltip } from "@/components/ui/tooltip";
 import { FieldManagerModal } from "@/components/fields/FieldManagerModal";
 import { RecordFormModal } from "@/components/records/RecordFormModal";
+import { RecordInspectorDrawer } from "@/components/records/RecordInspectorDrawer";
 import { RecordsTable, type SortState } from "@/components/records/RecordsTable";
 import { KanbanView } from "@/components/records/KanbanView";
 import { CalendarView } from "@/components/records/CalendarView";
@@ -79,6 +80,7 @@ interface BoardSessionUIState {
   fieldModalOpen?: boolean;
   recordModalOpen?: boolean;
   editingRecordId?: string | null;
+  inspectedRecordId?: string | null;
   needsAttentionOnly?: boolean;
   showArchived?: boolean;
 }
@@ -142,6 +144,9 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
   const [fieldModalOpen, setFieldModalOpen] = useState(Boolean(initialSessionUi.fieldModalOpen));
   const [recordModalOpen, setRecordModalOpen] = useState(Boolean(initialSessionUi.recordModalOpen));
   const [editingRecord, setEditingRecord] = useState<RecordItem | null>(null);
+  const [inspectedRecordId, setInspectedRecordId] = useState<string | null>(
+    initialSessionUi.inspectedRecordId ?? null
+  );
   const pendingEditingRecordIdRef = useRef<string | null>(
     initialSessionUi.editingRecordId ?? null
   );
@@ -208,6 +213,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     setFieldModalOpen(Boolean(savedUi.fieldModalOpen));
     setRecordModalOpen(Boolean(savedUi.recordModalOpen));
     setEditingRecord(null);
+    setInspectedRecordId(savedUi.inspectedRecordId ?? null);
     pendingEditingRecordIdRef.current = savedUi.editingRecordId ?? null;
     setViewMode("table");
     setColumnSummaries({});
@@ -231,6 +237,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
       fieldModalOpen,
       recordModalOpen,
       editingRecordId: editingRecord?.id ?? null,
+      inspectedRecordId,
       needsAttentionOnly,
       showArchived,
     });
@@ -243,6 +250,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     fieldModalOpen,
     recordModalOpen,
     editingRecord,
+    inspectedRecordId,
     needsAttentionOnly,
     showArchived,
   ]);
@@ -1112,6 +1120,8 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
               setEditingRecord(rec);
               setRecordModalOpen(true);
             }}
+            onInspect={(rec) => setInspectedRecordId(rec.id)}
+            inspectedRecordId={inspectedRecordId}
             onDelete={(rec) => setConfirmDeleteRecord(rec)}
             onDuplicate={(rec) => void handleDuplicateRecord(rec)}
             onToggleArchive={(rec) => void handleToggleArchive(rec)}
@@ -1169,6 +1179,59 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
         }}
       />
 
+      <RecordInspectorDrawer
+        record={
+          inspectedRecordId
+            ? filteredAndSortedRecords.find((r) => r.id === inspectedRecordId) ??
+              records.find((r) => r.id === inspectedRecordId) ??
+              null
+            : null
+        }
+        fields={fields}
+        records={records}
+        rules={rules}
+        activeReminders={
+          inspectedRecordId ? activeReminders.get(inspectedRecordId) ?? [] : []
+        }
+        positionIndex={
+          inspectedRecordId
+            ? filteredAndSortedRecords.findIndex(
+                (r) => r.id === inspectedRecordId
+              )
+            : -1
+        }
+        totalCount={filteredAndSortedRecords.length}
+        onPrev={(() => {
+          if (!inspectedRecordId) return undefined;
+          const idx = filteredAndSortedRecords.findIndex(
+            (r) => r.id === inspectedRecordId
+          );
+          if (idx > 0) {
+            return () =>
+              setInspectedRecordId(filteredAndSortedRecords[idx - 1].id);
+          }
+          return undefined;
+        })()}
+        onNext={(() => {
+          if (!inspectedRecordId) return undefined;
+          const idx = filteredAndSortedRecords.findIndex(
+            (r) => r.id === inspectedRecordId
+          );
+          if (idx >= 0 && idx < filteredAndSortedRecords.length - 1) {
+            return () =>
+              setInspectedRecordId(filteredAndSortedRecords[idx + 1].id);
+          }
+          return undefined;
+        })()}
+        onDuplicate={(rec) => void handleDuplicateRecord(rec)}
+        onToggleArchive={(rec) => void handleToggleArchive(rec)}
+        onDelete={(rec) => setConfirmDeleteRecord(rec)}
+        onClose={() => setInspectedRecordId(null)}
+        onSaved={async () => {
+          await loadAll();
+        }}
+      />
+
       <ConfirmDialog
         open={!!confirmDeleteRecord}
         title="Delete record?"
@@ -1177,6 +1240,59 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
         destructive
         onConfirm={() => void handleDeleteRecordConfirmed()}
         onCancel={() => setConfirmDeleteRecord(null)}
+      />
+
+      <RecordInspectorDrawer
+        record={
+          inspectedRecordId
+            ? filteredAndSortedRecords.find((r) => r.id === inspectedRecordId) ??
+              records.find((r) => r.id === inspectedRecordId) ??
+              null
+            : null
+        }
+        fields={fields}
+        records={records}
+        rules={rules}
+        activeReminders={
+          inspectedRecordId ? activeReminders.get(inspectedRecordId) ?? [] : []
+        }
+        positionIndex={
+          inspectedRecordId
+            ? filteredAndSortedRecords.findIndex(
+                (r) => r.id === inspectedRecordId
+              )
+            : -1
+        }
+        totalCount={filteredAndSortedRecords.length}
+        onPrev={(() => {
+          if (!inspectedRecordId) return undefined;
+          const idx = filteredAndSortedRecords.findIndex(
+            (r) => r.id === inspectedRecordId
+          );
+          if (idx > 0) {
+            return () =>
+              setInspectedRecordId(filteredAndSortedRecords[idx - 1].id);
+          }
+          return undefined;
+        })()}
+        onNext={(() => {
+          if (!inspectedRecordId) return undefined;
+          const idx = filteredAndSortedRecords.findIndex(
+            (r) => r.id === inspectedRecordId
+          );
+          if (idx >= 0 && idx < filteredAndSortedRecords.length - 1) {
+            return () =>
+              setInspectedRecordId(filteredAndSortedRecords[idx + 1].id);
+          }
+          return undefined;
+        })()}
+        onDuplicate={(rec) => void handleDuplicateRecord(rec)}
+        onToggleArchive={(rec) => void handleToggleArchive(rec)}
+        onDelete={(rec) => setConfirmDeleteRecord(rec)}
+        onClose={() => setInspectedRecordId(null)}
+        onSaved={async () => {
+          await loadAll();
+        }}
       />
 
       <ConfirmDialog
