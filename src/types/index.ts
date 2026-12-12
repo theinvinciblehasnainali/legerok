@@ -9,13 +9,15 @@ export type FieldType =
   | "single_select"
   | "multi_select"
   | "checkbox"
-  | "url";
+  | "url"
+  | "formula";
 
 export interface FieldOptions {
   choices?: string[];
   min?: number;
   max?: number;
   decimals?: number;
+  formula?: string;
 }
 
 export type FieldValue = string | number | boolean | string[] | null;

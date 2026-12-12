@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Modal } from "@/components/ui/modal";
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -22,17 +23,9 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
-  if (!open) return null;
-
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[1px] p-4"
-      onClick={onCancel}
-    >
-      <Card
-        className="w-full max-w-md shadow-lg"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <Modal open={open} onClose={onCancel} zIndexClass="z-50">
+      <Card className="w-full max-w-md shadow-lg">
         <CardHeader>
           <CardTitle>{title}</CardTitle>
           <CardDescription>{description}</CardDescription>
@@ -50,6 +43,6 @@ export function ConfirmDialog({
           </Button>
         </CardFooter>
       </Card>
-    </div>
+    </Modal>
   );
 }

@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
 import {
   Check,
   Database,
@@ -12,6 +11,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Modal } from "@/components/ui/modal";
 import { ModulesView } from "@/components/modules/ModulesView";
 import { clearAllNotifications, notify } from "@/lib/notifications";
 import {
@@ -79,17 +79,6 @@ export function SettingsModal({
     return subscribeTheme(setTheme);
   }, []);
 
-  useEffect(() => {
-    if (!open) return;
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
-    }
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
-
-  if (!open) return null;
-
   const navItems: {
     id: SettingsTab;
     label: string;
@@ -106,15 +95,9 @@ export function SettingsModal({
     { id: "general", label: "General & Data", icon: Database },
   ];
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[1px] p-4"
-      onClick={onClose}
-    >
-      <Card
-        className="w-[min(92vw,1060px)] h-[min(88vh,760px)] flex flex-col overflow-hidden shadow-xl p-0 gap-0"
-        onClick={(e) => e.stopPropagation()}
-      >
+  return (
+    <Modal open={open} onClose={onClose} zIndexClass="z-50">
+      <Card className="w-[min(92vw,1060px)] h-[min(88vh,760px)] flex flex-col overflow-hidden shadow-xl p-0 gap-0">
         {/* Top Modal Header */}
         <div className="flex items-center justify-between border-b px-5 py-3.5 shrink-0">
           <h2 className="text-base font-semibold tracking-tight">Settings</h2>
@@ -312,7 +295,6 @@ export function SettingsModal({
           </div>
         </div>
       </Card>
-    </div>,
-    document.body
+    </Modal>
   );
 }

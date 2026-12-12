@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
@@ -465,15 +466,8 @@ export function MailboxesView({
       )}
 
       {/* Add Mailbox Modal */}
-      {modalOpen && (
-        <div
-          className="fixed inset-0 z-40 flex items-center justify-center bg-black/50 backdrop-blur-[1px] p-4"
-          onClick={closeAddModal}
-        >
-          <Card
-            className="w-full max-w-xl max-h-[88vh] flex flex-col shadow-xl"
-            onClick={(e) => e.stopPropagation()}
-          >
+      <Modal open={modalOpen} onClose={closeAddModal} zIndexClass="z-40">
+        <Card className="w-full max-w-xl max-h-[88vh] flex flex-col shadow-xl">
             <CardHeader className="flex flex-row items-center justify-between border-b pb-4">
               <div>
                 <CardTitle>Add Mailbox</CardTitle>
@@ -765,8 +759,7 @@ export function MailboxesView({
               </Button>
             </CardFooter>
           </Card>
-        </div>
-      )}
+      </Modal>
 
       <ProviderGuideModal
         open={guideOpen}

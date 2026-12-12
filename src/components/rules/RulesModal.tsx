@@ -3,6 +3,7 @@ import type { Field, RecordItem } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Modal } from "@/components/ui/modal";
 import type { AnyRule, RuleKind } from "@/lib/rules/types";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { RULE_KINDS } from "./kinds";
@@ -57,8 +58,6 @@ export function RulesModal({
     return () => window.removeEventListener("resize", updateScrollState);
   }, [open, rules]);
 
-  if (!open) return null;
-
   function requestDiscard(action: () => void) {
     if (!isDirty) {
       action();
@@ -77,14 +76,12 @@ export function RulesModal({
   const Panel = active.Panel;
 
   return (
-    <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/50 backdrop-blur-[1px] p-4"
-      onClick={() => requestDiscard(onClose)}
+    <Modal
+      open={open}
+      onClose={() => requestDiscard(onClose)}
+      zIndexClass="z-40"
     >
-      <Card
-        className="w-full max-w-3xl max-h-[90vh] flex flex-col shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <Card className="w-full max-w-3xl max-h-[90vh] flex flex-col shadow-xl">
         <div className="flex items-center gap-1 border-b px-3 pt-2.5 shrink-0">
           {RULE_KINDS.length > 1 ? (
             <>
@@ -193,6 +190,6 @@ export function RulesModal({
         }}
         onCancel={() => setPendingDiscard(null)}
       />
-    </div>
+    </Modal>
   );
 }

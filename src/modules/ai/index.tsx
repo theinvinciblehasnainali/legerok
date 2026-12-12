@@ -16,6 +16,7 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
+import { Modal } from "@/components/ui/modal";
 import { Bot, Check, Send, Settings, ShieldAlert, Sparkles, X } from "lucide-react";
 
 interface PendingConfirmation {
@@ -211,15 +212,12 @@ function AiAssistantView({ sdk: _sdk }: { sdk: LegeRokSDK }) {
         </Button>
       </div>
 
-      {showSettings && (
-        <div
-          className="fixed inset-0 z-40 flex items-center justify-center bg-black/50 backdrop-blur-[1px] p-4"
-          onClick={() => setShowSettings(false)}
-        >
-          <Card
-            className="w-full max-w-lg shadow-xl"
-            onClick={(e) => e.stopPropagation()}
-          >
+      <Modal
+        open={showSettings}
+        onClose={() => setShowSettings(false)}
+        zIndexClass="z-40"
+      >
+        <Card className="w-full max-w-lg shadow-xl">
             <CardHeader className="flex flex-row items-center justify-between border-b pb-4">
               <div>
                 <CardTitle className="text-base">BYOK Provider Settings</CardTitle>
@@ -315,8 +313,7 @@ function AiAssistantView({ sdk: _sdk }: { sdk: LegeRokSDK }) {
               </Button>
             </CardFooter>
           </Card>
-        </div>
-      )}
+      </Modal>
 
       {/* Chat Transcript */}
       <Card className="flex-1 flex flex-col min-h-[340px]">

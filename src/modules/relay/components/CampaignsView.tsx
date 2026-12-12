@@ -23,6 +23,7 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
+import { Modal } from "@/components/ui/modal";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Play, Plus, Trash2, X } from "lucide-react";
 
@@ -388,15 +389,12 @@ export function CampaignsView({
       )}
 
       {/* Create Campaign Modal */}
-      {createModalOpen && (
-        <div
-          className="fixed inset-0 z-40 flex items-center justify-center bg-black/50 backdrop-blur-[1px] p-4"
-          onClick={() => setCreateModalOpen(false)}
-        >
-          <Card
-            className="w-full max-w-xl shadow-xl"
-            onClick={(e) => e.stopPropagation()}
-          >
+      <Modal
+        open={createModalOpen}
+        onClose={() => setCreateModalOpen(false)}
+        zIndexClass="z-40"
+      >
+        <Card className="w-full max-w-xl shadow-xl">
             <CardHeader className="flex flex-row items-center justify-between border-b pb-4">
               <div>
                 <CardTitle>Create Campaign</CardTitle>
@@ -502,19 +500,16 @@ export function CampaignsView({
               </CardFooter>
             </form>
           </Card>
-        </div>
-      )}
+      </Modal>
 
       {/* Add Sequence Step Modal */}
-      {stepModalOpen && selectedCampaign && (
-        <div
-          className="fixed inset-0 z-40 flex items-center justify-center bg-black/50 backdrop-blur-[1px] p-4"
-          onClick={() => setStepModalOpen(false)}
-        >
-          <Card
-            className="w-full max-w-xl shadow-xl"
-            onClick={(e) => e.stopPropagation()}
-          >
+      <Modal
+        open={Boolean(stepModalOpen && selectedCampaign)}
+        onClose={() => setStepModalOpen(false)}
+        zIndexClass="z-40"
+      >
+        {selectedCampaign && (
+          <Card className="w-full max-w-xl shadow-xl">
             <CardHeader className="flex flex-row items-center justify-between border-b pb-4">
               <div>
                 <CardTitle>Add Sequence Step #{steps.length + 1}</CardTitle>
@@ -589,8 +584,8 @@ export function CampaignsView({
               </CardFooter>
             </form>
           </Card>
-        </div>
-      )}
+        )}
+      </Modal>
 
       <ConfirmDialog
         open={!!confirmDelete}

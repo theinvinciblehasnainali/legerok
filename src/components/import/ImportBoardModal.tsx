@@ -16,6 +16,7 @@ import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/componen
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
+import { Modal } from "@/components/ui/modal";
 import { FileSpreadsheet, Upload, X } from "lucide-react";
 
 const IMPORT_TYPES: { value: FieldType; label: string }[] = [
@@ -47,8 +48,6 @@ export function ImportBoardModal({
   const [boardName, setBoardName] = useState("");
   const [columns, setColumns] = useState<DetectedColumn[]>([]);
   const [importing, setImporting] = useState(false);
-
-  if (!open) return null;
 
   function reset() {
     setParsed(null);
@@ -141,17 +140,15 @@ export function ImportBoardModal({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/50 backdrop-blur-[1px] p-4"
-      onClick={() => {
+    <Modal
+      open={open}
+      onClose={() => {
         reset();
         onClose();
       }}
+      zIndexClass="z-40"
     >
-      <Card
-        className="w-full max-w-2xl max-h-[85vh] flex flex-col shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <Card className="w-full max-w-2xl max-h-[85vh] flex flex-col shadow-xl">
         <CardHeader className="flex flex-row items-center justify-between border-b pb-4">
           <CardTitle className="flex items-center gap-2">
             <FileSpreadsheet className="size-5 text-primary" />
@@ -262,6 +259,6 @@ export function ImportBoardModal({
           )}
         </CardFooter>
       </Card>
-    </div>
+    </Modal>
   );
 }

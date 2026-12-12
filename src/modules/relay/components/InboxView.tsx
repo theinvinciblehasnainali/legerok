@@ -9,6 +9,7 @@ import { notify } from "@/lib/notifications";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Modal } from "@/components/ui/modal";
 import {
   ChevronLeft,
   ChevronRight,
@@ -186,15 +187,13 @@ export function InboxView({ mailbox }: InboxViewProps) {
       )}
 
       {/* Email Reader Modal */}
-      {openMessage && (
-        <div
-          className="fixed inset-0 z-40 flex items-center justify-center bg-black/50 backdrop-blur-[1px] p-4"
-          onClick={() => setOpenMessage(null)}
-        >
-          <Card
-            className="w-full max-w-3xl h-[82vh] flex flex-col shadow-xl"
-            onClick={(e) => e.stopPropagation()}
-          >
+      <Modal
+        open={Boolean(openMessage)}
+        onClose={() => setOpenMessage(null)}
+        zIndexClass="z-40"
+      >
+        {openMessage && (
+          <Card className="w-full max-w-3xl h-[82vh] flex flex-col shadow-xl">
             <CardHeader className="flex flex-row items-start justify-between gap-4 border-b pb-4">
               <div className="min-w-0 space-y-1">
                 <CardTitle className="text-base break-words">
@@ -249,8 +248,8 @@ export function InboxView({ mailbox }: InboxViewProps) {
               )}
             </CardContent>
           </Card>
-        </div>
-      )}
+        )}
+      </Modal>
 
       <ConfirmDialog
         open={confirmDeleteUid !== null}

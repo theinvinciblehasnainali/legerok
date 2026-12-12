@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Modal } from "@/components/ui/modal";
 import { ArrowDown, ArrowUp, Pencil, Plus, Trash2, X } from "lucide-react";
 
 const FIELD_TYPES: { value: FieldType; label: string }[] = [
@@ -52,8 +53,6 @@ export function FieldManagerModal({
   const [required, setRequired] = useState(false);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<Field | null>(null);
-
-  if (!open) return null;
 
   function resetForm() {
     setEditingField(null);
@@ -133,14 +132,8 @@ export function FieldManagerModal({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/50 backdrop-blur-[1px] p-4"
-      onClick={onClose}
-    >
-      <Card
-        className="w-full max-w-3xl max-h-[85vh] flex flex-col shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <Modal open={open} onClose={onClose} zIndexClass="z-40">
+      <Card className="w-full max-w-3xl max-h-[85vh] flex flex-col shadow-xl">
         <CardHeader className="flex flex-row items-center justify-between border-b pb-4">
           <CardTitle>Manage Fields</CardTitle>
           <Button variant="ghost" size="icon-sm" onClick={onClose}>
@@ -173,8 +166,10 @@ export function FieldManagerModal({
                         )}
                       </p>
                       <p className="text-xs text-muted-foreground">
-                        {FIELD_TYPES.find((t) => t.value === field.type)?.label ??
-                          field.type}
+                        {field.type === "formula"
+                          ? "Formula (managed via Formula Builder)"
+                          : FIELD_TYPES.find((t) => t.value === field.type)
+                              ?.label ?? field.type}
                       </p>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
@@ -288,7 +283,11 @@ export function FieldManagerModal({
               Required field
             </label>
 
-            <Button type="submit" className="w-full" disabled={saving || !name.trim()}>
+            <Button
+              type="submit"
+              className="w-full"
+              disabled={saving || !name.trim()}
+            >
               <Plus className="size-4" />
               {saving
                 ? "Saving..."
@@ -309,6 +308,6 @@ export function FieldManagerModal({
         onConfirm={() => void handleDeleteConfirmed()}
         onCancel={() => setConfirmDelete(null)}
       />
-    </div>
+    </Modal>
   );
 }

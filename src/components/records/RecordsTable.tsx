@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import type { Field, FieldValue, RecordData, RecordItem } from "@/types";
 import type { SummaryOp } from "@/lib/boards";
 import { parseFieldOptions } from "@/lib/fields";
+import { enrichRecordDataWithFormulas } from "@/lib/formula";
 import { parseRecordData } from "@/lib/records";
 import { computeFormLogic } from "@/lib/rules/formRules";
 import { REMINDER_COLORS, reminderBadgeText } from "@/lib/rules/reminders";
@@ -173,6 +174,30 @@ function renderReadOnlyCell(field: Field, data: RecordData) {
     );
   }
 
+  if (field.type === "formula") {
+    if (typeof val === "boolean") {
+      return (
+        <span
+          className={`inline-flex px-2 py-0.5 rounded-full text-xs ${
+            val ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"
+          }`}
+        >
+          {val ? "Yes" : "No"}
+        </span>
+      );
+    }
+    if (typeof val === "string" && val.startsWith("#ERR:")) {
+      return (
+        <span className="text-xs font-mono text-destructive">{val}</span>
+      );
+    }
+    return (
+      <span className="line-clamp-2 max-w-[260px] break-words font-mono text-xs">
+        {String(val)}
+      </span>
+    );
+  }
+
   return (
     <span className="line-clamp-2 max-w-[260px] break-words">
       {String(val)}
@@ -187,6 +212,7 @@ function formatSummaryNumber(n: number): string {
 }
 
 function computeSummaryValue(
+  fields: Field[],
   field: Field,
   records: RecordItem[],
   op: SummaryOp
@@ -197,7 +223,9 @@ function computeSummaryValue(
   let filled = 0;
   const nums: number[] = [];
   for (const r of records) {
-    const val = parseRecordData(r.data)[field.key];
+    const val = enrichRecordDataWithFormulas(fields, parseRecordData(r.data))[
+      field.key
+    ];
     const isEmpty =
       val === undefined ||
       val === null ||
@@ -579,7 +607,7 @@ export function RecordsTable({
     <div className="border rounded-2xl overflow-hidden bg-card">
       <div className="overflow-auto max-h-[calc(100vh-280px)]">
         <table className="w-full text-sm text-left border-collapse">
-          <thead className="sticky top-0 z-10 bg-muted/95 backdrop-blur-xs border-b text-xs uppercase text-muted-foreground">
+          <thead className="sticky top-0 z-20 bg-muted border-b text-xs uppercase text-muted-foreground">
             <tr>
               {hasSelection && (
                 <th className="w-11 px-3 py-3 text-center">
@@ -627,14 +655,17 @@ export function RecordsTable({
                   </th>
                 );
               })}
-              <th className="sticky right-0 z-20 bg-muted/95 backdrop-blur-xs border-l border-border/60 px-3 py-3 text-center font-medium w-12">
+              <th className="sticky right-0 z-30 bg-muted border-l border-border/60 px-3 py-3 text-center font-medium w-12">
                 <span className="sr-only">Actions</span>
               </th>
             </tr>
           </thead>
           <tbody className="divide-y">
             {records.map((record) => {
-              const data = parseRecordData(record.data);
+              const data = enrichRecordDataWithFormulas(
+                fields,
+                parseRecordData(record.data)
+              );
               const formLogic = computeFormLogic(rules, fields, data, record);
               const active = reminders.get(record.id) ?? [];
               const format = formatting.get(record.id);
@@ -683,7 +714,10 @@ export function RecordsTable({
                           !fields.some((f) => f.key === r.config.targetField))
                     );
                     const cellColor = format?.cells.get(field.key);
-                    const canInlineEdit = Boolean(onInlineSave) && !isHidden;
+                    const canInlineEdit =
+                      Boolean(onInlineSave) &&
+                      !isHidden &&
+                      field.type !== "formula";
 
                     return (
                       <td
@@ -773,7 +807,7 @@ export function RecordsTable({
             })}
           </tbody>
           {onChangeColumnSummary && records.length > 0 && (
-            <tfoot className="sticky bottom-0 z-10 bg-muted/95 backdrop-blur-xs border-t text-xs">
+            <tfoot className="sticky bottom-0 z-20 bg-muted border-t text-xs">
               <tr>
                 {hasSelection && (
                   <td className="w-11 px-2 py-2 text-center text-muted-foreground font-semibold">
@@ -792,7 +826,7 @@ export function RecordsTable({
                     { value: "count", label: "Count" },
                     { value: "filled", label: "Filled" },
                     { value: "empty", label: "Empty" },
-                    ...(field.type === "number"
+                    ...(field.type === "number" || field.type === "formula"
                       ? ([
                           { value: "sum", label: "Sum" },
                           { value: "avg", label: "Avg" },
@@ -801,7 +835,7 @@ export function RecordsTable({
                         ] as { value: SummaryOp; label: string }[])
                       : []),
                   ];
-                  const computed = computeSummaryValue(field, records, op);
+                  const computed = computeSummaryValue(fields, field, records, op);
                   return (
                     <td key={field.id} className="px-4 py-2 whitespace-nowrap">
                       <div className="flex items-center gap-2">
@@ -822,7 +856,7 @@ export function RecordsTable({
                     </td>
                   );
                 })}
-                <td className="sticky right-0 z-10 bg-muted/95 border-l border-border/60 px-2 py-2" />
+                <td className="sticky right-0 z-30 bg-muted border-l border-border/60 px-2 py-2" />
               </tr>
             </tfoot>
           )}

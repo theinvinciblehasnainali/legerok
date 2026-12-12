@@ -25,3 +25,9 @@ dist-ssr
 *.sw?
 
 .opencode/
+
+# Local session handoff docs
+AGENTS.md
+CONVENTIONS.md
+GUARDRAILS.md
+PROGRESS.md

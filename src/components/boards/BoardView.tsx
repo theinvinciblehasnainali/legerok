@@ -10,6 +10,7 @@ import {
   updateBoard,
 } from "@/lib/boards";
 import { getFields } from "@/lib/fields";
+import { enrichRecordDataWithFormulas } from "@/lib/formula";
 import { notify } from "@/lib/notifications";
 import {
   createRecord,
@@ -37,6 +38,7 @@ import { RecordFormModal } from "@/components/records/RecordFormModal";
 import { RecordsTable, type SortState } from "@/components/records/RecordsTable";
 import { KanbanView } from "@/components/records/KanbanView";
 import { CalendarView } from "@/components/records/CalendarView";
+import { FormulaBuilderPanel } from "@/components/records/FormulaBuilderPanel";
 import { ConditionBuilder } from "@/components/rules/ConditionBuilder";
 import { RulesModal } from "@/components/rules/RulesModal";
 import { evaluateGroup, getConditionFields } from "@/lib/rules/conditions";
@@ -60,6 +62,7 @@ import {
   Copy,
   Download,
   Filter,
+  FunctionSquare,
   Pencil,
   Plus,
   Search,
@@ -91,6 +94,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
   const [filterGroup, setFilterGroup] =
     useState<ConditionGroup>(EMPTY_FILTER_GROUP);
   const [filterBuilderOpen, setFilterBuilderOpen] = useState(false);
+  const [formulaBuilderOpen, setFormulaBuilderOpen] = useState(false);
   const [viewMode, setViewMode] = useState<BoardViewMode>("table");
   const [columnSummaries, setColumnSummaries] = useState<
     Record<string, SummaryOp>
@@ -151,6 +155,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     setSearch("");
     setFilterGroup(EMPTY_FILTER_GROUP);
     setFilterBuilderOpen(false);
+    setFormulaBuilderOpen(false);
     setViewMode("table");
     setColumnSummaries({});
     setKanbanFieldKey("");
@@ -235,7 +240,11 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
       if (showArchived ? !rec.archived_at : Boolean(rec.archived_at)) {
         return false;
       }
-      const data = parseRecordData(rec.data);
+      const data = enrichRecordDataWithFormulas(
+        fields,
+        parseRecordData(rec.data),
+        now
+      );
 
       if (needsAttentionOnly && !activeReminders.has(rec.id)) return false;
 
@@ -265,8 +274,16 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     if (!sort) return filtered;
 
     return [...filtered].sort((a, b) => {
-      const da = parseRecordData(a.data)[sort.fieldKey];
-      const db = parseRecordData(b.data)[sort.fieldKey];
+      const da = enrichRecordDataWithFormulas(
+        fields,
+        parseRecordData(a.data),
+        now
+      )[sort.fieldKey];
+      const db = enrichRecordDataWithFormulas(
+        fields,
+        parseRecordData(b.data),
+        now
+      )[sort.fieldKey];
       const sa = Array.isArray(da) ? da.join(", ") : String(da ?? "");
       const sb = Array.isArray(db) ? db.join(", ") : String(db ?? "");
       const cmp = sa.localeCompare(sb, undefined, { numeric: true });
@@ -702,6 +719,21 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
                 Clear
               </Button>
             )}
+
+            <Button
+              type="button"
+              variant={formulaBuilderOpen ? "default" : "outline"}
+              size="sm"
+              onClick={() => setFormulaBuilderOpen((v) => !v)}
+            >
+              <FunctionSquare className="size-3.5" />
+              Formulas
+              {fields.some((f) => f.type === "formula") && (
+                <span className="ml-0.5 rounded-full bg-background/20 px-1.5 py-0.2 text-xs font-semibold">
+                  {fields.filter((f) => f.type === "formula").length}
+                </span>
+              )}
+            </Button>
           </div>
 
           {hasEnabledReminders && !showArchived && (
@@ -834,6 +866,19 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
             />
           </CardContent>
         </Card>
+      )}
+
+      {/* Formula Builder */}
+      {fields.length > 0 && formulaBuilderOpen && (
+        <FormulaBuilderPanel
+          boardId={board.id}
+          fields={fields}
+          records={records}
+          onClose={() => setFormulaBuilderOpen(false)}
+          onChanged={async () => {
+            await loadAll();
+          }}
+        />
       )}
 
       {/* Main Content / Empty States */}

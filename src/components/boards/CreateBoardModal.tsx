@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Modal } from "@/components/ui/modal";
 import { X } from "lucide-react";
 
 interface CreateBoardModalProps {
@@ -20,8 +21,6 @@ export function CreateBoardModal({
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [creating, setCreating] = useState(false);
-
-  if (!open) return null;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -41,14 +40,8 @@ export function CreateBoardModal({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/50 backdrop-blur-[1px] p-4"
-      onClick={onClose}
-    >
-      <Card
-        className="w-full max-w-md shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <Modal open={open} onClose={onClose} zIndexClass="z-40">
+      <Card className="w-full max-w-md shadow-xl">
         <CardHeader className="flex flex-row items-center justify-between border-b pb-4">
           <div>
             <CardTitle>Create a new board</CardTitle>
@@ -103,6 +96,6 @@ export function CreateBoardModal({
           </CardFooter>
         </form>
       </Card>
-    </div>
+    </Modal>
   );
 }

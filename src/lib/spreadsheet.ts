@@ -1,5 +1,6 @@
 import * as XLSX from "xlsx";
 import type { Field, FieldOptions, FieldType, RecordData, RecordItem } from "@/types";
+import { enrichRecordDataWithFormulas } from "./formula";
 import { parseRecordData } from "./records";
 
 export function exportBoard(
@@ -10,7 +11,7 @@ export function exportBoard(
 ): void {
   const headers = fields.map((f) => f.name);
   const rows = records.map((rec) => {
-    const data = parseRecordData(rec.data);
+    const data = enrichRecordDataWithFormulas(fields, parseRecordData(rec.data));
     return fields.map((field) => {
       const val = data[field.key];
       if (val === undefined || val === null) return "";
@@ -41,7 +42,10 @@ export function exportBoardsWorkbook(
   for (const item of items) {
     const headers = item.fields.map((f) => f.name);
     const rows = item.records.map((rec) => {
-      const data = parseRecordData(rec.data);
+      const data = enrichRecordDataWithFormulas(
+        item.fields,
+        parseRecordData(rec.data)
+      );
       return item.fields.map((field) => {
         const val = data[field.key];
         if (val === undefined || val === null) return "";

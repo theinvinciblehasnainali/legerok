@@ -9,6 +9,7 @@ import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/componen
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Modal } from "@/components/ui/modal";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { SettingsTab } from "@/components/settings/SettingsModal";
 import {
@@ -477,59 +478,53 @@ export function Sidebar({
         )}
 
       {/* Rename Board Modal */}
-      {renameBoard &&
-        createPortal(
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[1px] p-4"
-            onClick={() => setRenameBoard(null)}
-          >
-            <Card
-              className="w-full max-w-sm shadow-xl"
-              onClick={(e) => e.stopPropagation()}
+      <Modal
+        open={Boolean(renameBoard)}
+        onClose={() => setRenameBoard(null)}
+        zIndexClass="z-50"
+      >
+        <Card className="w-full max-w-sm shadow-xl">
+          <CardHeader className="flex flex-row items-center justify-between border-b pb-3">
+            <CardTitle className="text-base">Rename Board</CardTitle>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              onClick={() => setRenameBoard(null)}
             >
-              <CardHeader className="flex flex-row items-center justify-between border-b pb-3">
-                <CardTitle className="text-base">Rename Board</CardTitle>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  onClick={() => setRenameBoard(null)}
-                >
-                  <X className="size-4" />
-                </Button>
-              </CardHeader>
-              <form onSubmit={handleRenameSubmit}>
-                <CardContent className="pt-4 space-y-2">
-                  <Label htmlFor="rename-board-input">Board name</Label>
-                  <Input
-                    id="rename-board-input"
-                    value={renameValue}
-                    onChange={(e) => setRenameValue(e.target.value)}
-                    autoFocus
-                    required
-                  />
-                </CardContent>
-                <CardFooter className="flex justify-end gap-2 border-t pt-3 mt-4">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setRenameBoard(null)}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    type="submit"
-                    size="sm"
-                    disabled={renaming || !renameValue.trim()}
-                  >
-                    {renaming ? "Saving..." : "Save"}
-                  </Button>
-                </CardFooter>
-              </form>
-            </Card>
-          </div>,
-          document.body
-        )}
+              <X className="size-4" />
+            </Button>
+          </CardHeader>
+          <form onSubmit={handleRenameSubmit}>
+            <CardContent className="pt-4 space-y-2">
+              <Label htmlFor="rename-board-input">Board name</Label>
+              <Input
+                id="rename-board-input"
+                value={renameValue}
+                onChange={(e) => setRenameValue(e.target.value)}
+                autoFocus
+                required
+              />
+            </CardContent>
+            <CardFooter className="flex justify-end gap-2 border-t pt-3 mt-4">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setRenameBoard(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={renaming || !renameValue.trim()}
+              >
+                {renaming ? "Saving..." : "Save"}
+              </Button>
+            </CardFooter>
+          </form>
+        </Card>
+      </Modal>
 
       <ConfirmDialog
         open={!!confirmDelete}

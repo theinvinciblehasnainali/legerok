@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Field, FieldValue, RecordData, RecordItem } from "@/types";
 import { parseFieldOptions } from "@/lib/fields";
+import { evaluateFormula } from "@/lib/formula";
 import { notify } from "@/lib/notifications";
 import { createRecord, parseRecordData, updateRecord } from "@/lib/records";
 import {
@@ -18,6 +19,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Tooltip } from "@/components/ui/tooltip";
+import { Modal } from "@/components/ui/modal";
 import { X } from "lucide-react";
 
 interface RecordFormModalProps {
@@ -84,8 +86,6 @@ export function RecordFormModal({
     () => computeFormLogic(rules, fields, formData, editingRecord),
     [rules, fields, formData, editingRecord]
   );
-
-  if (!open) return null;
 
   function setValue(key: string, value: FieldValue) {
     setFormData((prev) => ({ ...prev, [key]: value }));
@@ -234,10 +234,12 @@ export function RecordFormModal({
     setPendingWarningSave(null);
     setSaving(true);
     try {
-      // Normalize number fields
+      // Normalize number fields & strip computed formula fields
       const normalized: RecordData = { ...formData };
       for (const f of fields) {
-        if (f.type === "number") {
+        if (f.type === "formula") {
+          delete normalized[f.key];
+        } else if (f.type === "number") {
           const raw = normalized[f.key];
           if (raw === "" || raw === null || raw === undefined) {
             normalized[f.key] = null;
@@ -380,6 +382,24 @@ export function RecordFormModal({
           </div>
         );
       }
+      case "formula": {
+        const expr = opts.formula ?? "";
+        const res = evaluateFormula(expr, fields, formData);
+        const display = res.error
+          ? `#ERR: ${res.error}`
+          : res.value === null || res.value === undefined || res.value === ""
+            ? "—"
+            : typeof res.value === "boolean"
+              ? res.value
+                ? "Yes"
+                : "No"
+              : String(res.value);
+        return (
+          <div className="rounded-xl border border-border bg-muted/30 px-3 py-2 font-mono text-xs text-muted-foreground">
+            {display}
+          </div>
+        );
+      }
       case "email":
         return (
           <Input
@@ -421,14 +441,8 @@ export function RecordFormModal({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/50 backdrop-blur-[1px] p-4"
-      onClick={onClose}
-    >
-      <Card
-        className="w-full max-w-xl max-h-[85vh] flex flex-col shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <Modal open={open} onClose={onClose} zIndexClass="z-40">
+      <Card className="w-full max-w-xl max-h-[85vh] flex flex-col shadow-xl">
         <CardHeader className="flex flex-row items-center justify-between border-b pb-4">
           <CardTitle>{editingRecord ? "Edit Record" : "Add Record"}</CardTitle>
           <Button variant="ghost" size="icon-sm" onClick={onClose}>
@@ -512,6 +526,6 @@ export function RecordFormModal({
         }}
         onCancel={() => setPendingWarningSave(null)}
       />
-    </div>
+    </Modal>
   );
 }

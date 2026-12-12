@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { ProviderGuide } from "../guides";
 import { Button } from "@/components/ui/button";
+import { Modal } from "@/components/ui/modal";
 import { Tooltip } from "@/components/ui/tooltip";
 import {
   Card,
@@ -69,11 +70,11 @@ export function ProviderGuideModal({
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [open, guide, onClose]);
 
-  if (!open || !guide) return null;
-
-  const totalSteps = guide.steps.length;
-  const currentStep = guide.steps[stepIndex];
-  const isVideoMissing = Boolean(missingVideos[currentStep.videoSrc]);
+  const totalSteps = guide?.steps.length ?? 0;
+  const currentStep = guide?.steps[stepIndex];
+  const isVideoMissing = currentStep
+    ? Boolean(missingVideos[currentStep.videoSrc])
+    : false;
 
   async function handleOpenExternal(url: string) {
     try {
@@ -98,14 +99,14 @@ export function ProviderGuideModal({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[2px] p-4"
-      onClick={onClose}
+    <Modal
+      open={open && Boolean(guide)}
+      onClose={onClose}
+      zIndexClass="z-50"
+      backdropClassName="bg-black/60 backdrop-blur-[2px]"
     >
-      <Card
-        className="w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+      {guide && currentStep && (
+        <Card className="w-full max-w-2xl max-h-[90vh] flex flex-col shadow-2xl">
         <CardHeader className="flex flex-row items-start justify-between gap-4 border-b pb-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
@@ -306,6 +307,7 @@ export function ProviderGuideModal({
           </div>
         </CardFooter>
       </Card>
-    </div>
+      )}
+    </Modal>
   );
 }
