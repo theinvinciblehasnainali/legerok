@@ -15,7 +15,7 @@ export function parseRecordData(dataJson: string): RecordData {
 export async function getRecords(boardId: string): Promise<RecordItem[]> {
   const db = await getDb();
   return await db.select<RecordItem[]>(
-    "SELECT * FROM records WHERE board_id = $1 ORDER BY created_at DESC",
+    "SELECT * FROM records WHERE board_id = $1 ORDER BY created_at ASC",
     [boardId]
   );
 }

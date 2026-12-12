@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Board } from "@/types";
 import { getBoards } from "@/lib/boards";
 import { getModuleStates, setModuleEnabled } from "@/lib/modules";
@@ -19,15 +19,64 @@ import {
   type SettingsTab,
 } from "@/components/settings/SettingsModal";
 
+const ROUTE_STORAGE_KEY = "legerok:last-route:v1";
+const APP_UI_STORAGE_KEY = "legerok:app-ui:v1";
+const SCROLL_STORAGE_PREFIX = "legerok:scroll:v1:";
+
+function loadSavedRoute(): ActiveRoute {
+  try {
+    const raw = localStorage.getItem(ROUTE_STORAGE_KEY);
+    if (!raw) return { type: "home" };
+    const parsed = JSON.parse(raw) as Partial<ActiveRoute>;
+    if (parsed.type === "board" && typeof parsed.boardId === "string" && parsed.boardId) {
+      return { type: "board", boardId: parsed.boardId };
+    }
+    if (parsed.type === "modules") return { type: "modules" };
+    if (parsed.type === "module" && typeof parsed.moduleId === "string" && parsed.moduleId) {
+      return { type: "module", moduleId: parsed.moduleId };
+    }
+  } catch {
+    // ignore corrupted storage
+  }
+  return { type: "home" };
+}
+
+interface AppUiState {
+  settingsOpen?: boolean;
+  settingsTab?: SettingsTab;
+  createBoardOpen?: boolean;
+  importOpen?: boolean;
+}
+
+function loadSavedAppUi(): AppUiState {
+  try {
+    const raw = localStorage.getItem(APP_UI_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as AppUiState) : {};
+  } catch {
+    return {};
+  }
+}
+
+function routeStorageKey(route: ActiveRoute): string {
+  if (route.type === "board") return `board:${route.boardId}`;
+  if (route.type === "module") return `module:${route.moduleId}`;
+  return route.type;
+}
+
 function App() {
+  const initialUi = useMemo(() => loadSavedAppUi(), []);
   const [boards, setBoards] = useState<Board[]>([]);
   const [loadingBoards, setLoadingBoards] = useState(true);
+  const [loadingModules, setLoadingModules] = useState(true);
   const [enabledModuleIds, setEnabledModuleIds] = useState<string[]>([]);
-  const [route, setRoute] = useState<ActiveRoute>({ type: "home" });
-  const [createBoardOpen, setCreateBoardOpen] = useState(false);
-  const [importOpen, setImportOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
+  const [route, setRoute] = useState<ActiveRoute>(() => loadSavedRoute());
+  const [createBoardOpen, setCreateBoardOpen] = useState(Boolean(initialUi.createBoardOpen));
+  const [importOpen, setImportOpen] = useState(Boolean(initialUi.importOpen));
+  const [settingsOpen, setSettingsOpen] = useState(Boolean(initialUi.settingsOpen));
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>(
+    initialUi.settingsTab ?? "appearance"
+  );
+  const mainRef = useRef<HTMLElement | null>(null);
 
   const sdk = useMemo(() => createLegeRokSDK(), []);
 
@@ -50,6 +99,8 @@ function App() {
       );
     } catch (err) {
       console.error("Failed to load module states:", err);
+    } finally {
+      setLoadingModules(false);
     }
   }
 
@@ -63,6 +114,90 @@ function App() {
     const timer = setInterval(() => void runReminderCheck(), 60_000);
     return () => clearInterval(timer);
   }, []);
+
+  // Persist active route & app-level modal state across sleep/idle/restarts
+  useEffect(() => {
+    try {
+      localStorage.setItem(ROUTE_STORAGE_KEY, JSON.stringify(route));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [route]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        APP_UI_STORAGE_KEY,
+        JSON.stringify({
+          settingsOpen,
+          settingsTab,
+          createBoardOpen,
+          importOpen,
+        })
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [settingsOpen, settingsTab, createBoardOpen, importOpen]);
+
+  // Fall back safely if a persisted board was deleted or a module was disabled
+  useEffect(() => {
+    if (!loadingBoards && route.type === "board") {
+      if (!boards.some((b) => b.id === route.boardId)) {
+        setRoute({ type: "home" });
+      }
+    }
+  }, [loadingBoards, boards, route]);
+
+  useEffect(() => {
+    if (!loadingModules && route.type === "module") {
+      if (!enabledModuleIds.includes(route.moduleId)) {
+        setRoute({ type: "modules" });
+      }
+    }
+  }, [loadingModules, enabledModuleIds, route]);
+
+  // Persist & restore main scroll position per route
+  useEffect(() => {
+    const el = mainRef.current;
+    if (!el) return;
+    const key = `${SCROLL_STORAGE_PREFIX}${routeStorageKey(route)}`;
+
+    let restoreTimer = window.setTimeout(() => {
+      try {
+        const saved = localStorage.getItem(key);
+        if (saved !== null) {
+          const y = Number(saved);
+          if (!Number.isNaN(y) && y >= 0) {
+            el.scrollTop = y;
+          }
+        } else {
+          el.scrollTop = 0;
+        }
+      } catch {
+        // ignore
+      }
+    }, 60);
+
+    let saveTimer: number | undefined;
+    function onScroll() {
+      if (saveTimer !== undefined) window.clearTimeout(saveTimer);
+      saveTimer = window.setTimeout(() => {
+        try {
+          localStorage.setItem(key, String(Math.round(el!.scrollTop)));
+        } catch {
+          // ignore
+        }
+      }, 120);
+    }
+
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.clearTimeout(restoreTimer);
+      if (saveTimer !== undefined) window.clearTimeout(saveTimer);
+      el.removeEventListener("scroll", onScroll);
+    };
+  }, [route]);
 
   const activeModules = useMemo(
     () => AVAILABLE_MODULES.filter((m) => enabledModuleIds.includes(m.id)),
@@ -166,7 +301,7 @@ function App() {
 
       <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden bg-background">
         <TopBar sectionLabel={sectionLabel} />
-        <main className="flex-1 overflow-y-auto">{renderMain()}</main>
+        <main ref={mainRef} className="flex-1 overflow-y-auto">{renderMain()}</main>
       </div>
 
       <CreateBoardModal

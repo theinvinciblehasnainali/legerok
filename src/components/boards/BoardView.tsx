@@ -71,30 +71,65 @@ import {
   X,
 } from "lucide-react";
 
+interface BoardSessionUIState {
+  search?: string;
+  filterBuilderOpen?: boolean;
+  formulaBuilderOpen?: boolean;
+  rulesModalOpen?: boolean;
+  fieldModalOpen?: boolean;
+  recordModalOpen?: boolean;
+  editingRecordId?: string | null;
+  needsAttentionOnly?: boolean;
+  showArchived?: boolean;
+}
+
+const BOARD_UI_STORAGE_PREFIX = "legerok:board-ui:v1:";
+
+function loadBoardSessionUI(boardId: string): BoardSessionUIState {
+  try {
+    const raw = localStorage.getItem(`${BOARD_UI_STORAGE_PREFIX}${boardId}`);
+    return raw ? (JSON.parse(raw) as BoardSessionUIState) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveBoardSessionUI(boardId: string, state: BoardSessionUIState): void {
+  try {
+    localStorage.setItem(
+      `${BOARD_UI_STORAGE_PREFIX}${boardId}`,
+      JSON.stringify(state)
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 interface BoardViewProps {
   boardId: string;
   onBoardsChanged: () => Promise<void>;
 }
 
 export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
+  const initialSessionUi = useMemo(() => loadBoardSessionUI(boardId), [boardId]);
   const [board, setBoard] = useState<Board | null>(null);
   const [fields, setFields] = useState<Field[]>([]);
   const [records, setRecords] = useState<RecordItem[]>([]);
   const [rules, setRules] = useState<AnyRule[]>([]);
-  const [rulesModalOpen, setRulesModalOpen] = useState(false);
-  const [needsAttentionOnly, setNeedsAttentionOnly] = useState(false);
-  const [showArchived, setShowArchived] = useState(false);
+  const [rulesModalOpen, setRulesModalOpen] = useState(Boolean(initialSessionUi.rulesModalOpen));
+  const [needsAttentionOnly, setNeedsAttentionOnly] = useState(Boolean(initialSessionUi.needsAttentionOnly));
+  const [showArchived, setShowArchived] = useState(Boolean(initialSessionUi.showArchived));
   const [now, setNow] = useState(() => new Date());
   const [loading, setLoading] = useState(true);
 
   const [isRenaming, setIsRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState("");
 
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(initialSessionUi.search ?? "");
   const [filterGroup, setFilterGroup] =
     useState<ConditionGroup>(EMPTY_FILTER_GROUP);
-  const [filterBuilderOpen, setFilterBuilderOpen] = useState(false);
-  const [formulaBuilderOpen, setFormulaBuilderOpen] = useState(false);
+  const [filterBuilderOpen, setFilterBuilderOpen] = useState(Boolean(initialSessionUi.filterBuilderOpen));
+  const [formulaBuilderOpen, setFormulaBuilderOpen] = useState(Boolean(initialSessionUi.formulaBuilderOpen));
   const [viewMode, setViewMode] = useState<BoardViewMode>("table");
   const [columnSummaries, setColumnSummaries] = useState<
     Record<string, SummaryOp>
@@ -104,9 +139,12 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
   const [sort, setSort] = useState<SortState | null>(null);
   const hydratedBoardRef = useRef<string | null>(null);
 
-  const [fieldModalOpen, setFieldModalOpen] = useState(false);
-  const [recordModalOpen, setRecordModalOpen] = useState(false);
+  const [fieldModalOpen, setFieldModalOpen] = useState(Boolean(initialSessionUi.fieldModalOpen));
+  const [recordModalOpen, setRecordModalOpen] = useState(Boolean(initialSessionUi.recordModalOpen));
   const [editingRecord, setEditingRecord] = useState<RecordItem | null>(null);
+  const pendingEditingRecordIdRef = useRef<string | null>(
+    initialSessionUi.editingRecordId ?? null
+  );
   const [duplicateDraftData, setDuplicateDraftData] =
     useState<RecordData | null>(null);
   const [confirmDeleteRecord, setConfirmDeleteRecord] = useState<RecordItem | null>(
@@ -140,6 +178,15 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
         setColumnSummaries(viewState.columnSummaries ?? {});
         setKanbanFieldKey(viewState.kanbanFieldKey ?? "");
         setCalendarFieldKey(viewState.calendarFieldKey ?? "");
+        if (pendingEditingRecordIdRef.current) {
+          const match = r.find((rec) => rec.id === pendingEditingRecordIdRef.current);
+          if (match) {
+            setEditingRecord(match);
+          } else {
+            setRecordModalOpen(false);
+          }
+          pendingEditingRecordIdRef.current = null;
+        }
         hydratedBoardRef.current = boardId;
       }
       setNow(new Date());
@@ -152,21 +199,53 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
 
   useEffect(() => {
     hydratedBoardRef.current = null;
-    setSearch("");
+    const savedUi = loadBoardSessionUI(boardId);
+    setSearch(savedUi.search ?? "");
     setFilterGroup(EMPTY_FILTER_GROUP);
-    setFilterBuilderOpen(false);
-    setFormulaBuilderOpen(false);
+    setFilterBuilderOpen(Boolean(savedUi.filterBuilderOpen));
+    setFormulaBuilderOpen(Boolean(savedUi.formulaBuilderOpen));
+    setRulesModalOpen(Boolean(savedUi.rulesModalOpen));
+    setFieldModalOpen(Boolean(savedUi.fieldModalOpen));
+    setRecordModalOpen(Boolean(savedUi.recordModalOpen));
+    setEditingRecord(null);
+    pendingEditingRecordIdRef.current = savedUi.editingRecordId ?? null;
     setViewMode("table");
     setColumnSummaries({});
     setKanbanFieldKey("");
     setCalendarFieldKey("");
     setSort(null);
     setIsRenaming(false);
-    setNeedsAttentionOnly(false);
-    setShowArchived(false);
+    setNeedsAttentionOnly(Boolean(savedUi.needsAttentionOnly));
+    setShowArchived(Boolean(savedUi.showArchived));
     setSelectedRecordIds(new Set());
     void loadAll(true);
   }, [boardId]);
+
+  useEffect(() => {
+    if (hydratedBoardRef.current !== boardId) return;
+    saveBoardSessionUI(boardId, {
+      search,
+      filterBuilderOpen,
+      formulaBuilderOpen,
+      rulesModalOpen,
+      fieldModalOpen,
+      recordModalOpen,
+      editingRecordId: editingRecord?.id ?? null,
+      needsAttentionOnly,
+      showArchived,
+    });
+  }, [
+    boardId,
+    search,
+    filterBuilderOpen,
+    formulaBuilderOpen,
+    rulesModalOpen,
+    fieldModalOpen,
+    recordModalOpen,
+    editingRecord,
+    needsAttentionOnly,
+    showArchived,
+  ]);
 
   useEffect(() => {
     if (hydratedBoardRef.current !== boardId) return;
