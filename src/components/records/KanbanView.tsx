@@ -98,6 +98,10 @@ export function KanbanView({
   const [dragState, setDragState] = useState<DragState | null>(null);
   const [dragOverCol, setDragOverCol] = useState<string | null>(null);
   const colRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const boardScrollRef = useRef<HTMLDivElement | null>(null);
+  const stickyBarRef = useRef<HTMLDivElement | null>(null);
+  const syncingScrollRef = useRef(false);
+  const [scrollDims, setScrollDims] = useState({ scrollWidth: 0, clientWidth: 0 });
   const dragRef = useRef<DragState | null>(null);
   dragRef.current = dragState;
 
@@ -183,6 +187,33 @@ export function KanbanView({
     };
   }, [Boolean(dragState), activeField?.key]);
 
+  useEffect(() => {
+    const el = boardScrollRef.current;
+    if (!el) return;
+
+    function measure() {
+      if (!el) return;
+      setScrollDims((prev) =>
+        prev.scrollWidth === el.scrollWidth &&
+        prev.clientWidth === el.clientWidth
+          ? prev
+          : { scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }
+      );
+      if (stickyBarRef.current) {
+        stickyBarRef.current.scrollLeft = el.scrollLeft;
+      }
+    }
+
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    window.addEventListener("resize", measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [columns.length, activeField?.key]);
+
   if (!activeField) {
     return (
       <Card>
@@ -213,7 +244,20 @@ export function KanbanView({
         </div>
       )}
 
-      <div className="flex gap-4 overflow-x-auto pb-2 items-start">
+      <div
+        ref={boardScrollRef}
+        onScroll={() => {
+          if (syncingScrollRef.current) return;
+          if (boardScrollRef.current && stickyBarRef.current) {
+            syncingScrollRef.current = true;
+            stickyBarRef.current.scrollLeft = boardScrollRef.current.scrollLeft;
+            requestAnimationFrame(() => {
+              syncingScrollRef.current = false;
+            });
+          }
+        }}
+        className="flex gap-4 overflow-x-auto pb-2 items-start [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
         {columns.map((col) => {
           const isOver = dragOverCol === col.key;
           return (
@@ -321,6 +365,25 @@ export function KanbanView({
           );
         })}
       </div>
+
+      {scrollDims.scrollWidth > scrollDims.clientWidth && (
+        <div
+          ref={stickyBarRef}
+          onScroll={() => {
+            if (syncingScrollRef.current) return;
+            if (stickyBarRef.current && boardScrollRef.current) {
+              syncingScrollRef.current = true;
+              boardScrollRef.current.scrollLeft = stickyBarRef.current.scrollLeft;
+              requestAnimationFrame(() => {
+                syncingScrollRef.current = false;
+              });
+            }
+          }}
+          className="sticky bottom-0 z-20 overflow-x-auto bg-background/90 backdrop-blur-xs py-1"
+        >
+          <div style={{ width: scrollDims.scrollWidth, height: 1 }} />
+        </div>
+      )}
 
       {dragState?.active &&
         createPortal(
