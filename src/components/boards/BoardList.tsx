@@ -2,14 +2,20 @@ import { useEffect, useMemo, useState } from "react";
 import type { Board } from "@/types";
 import type { LegeRokModule } from "@/sdk/types";
 import type { SettingsTab } from "@/components/settings/SettingsModal";
-import { deleteBoards, duplicateBoards, setBoardsPinned } from "@/lib/boards";
+import {
+  deleteBoards,
+  duplicateBoards,
+  getBoardViewState,
+  setBoardsPinned,
+} from "@/lib/boards";
 import { getFields } from "@/lib/fields";
 import { notify } from "@/lib/notifications";
 import { isEditableEventTarget } from "@/lib/shortcuts";
 import { getRecords } from "@/lib/records";
-import { getAllRules } from "@/lib/rules/db";
+import { getAllRules, getBoardRules } from "@/lib/rules/db";
 import { computeActiveReminders, isReminder } from "@/lib/rules/reminders";
-import { exportBoardsWorkbook } from "@/lib/spreadsheet";
+import type { ExportBoardBundle } from "@/lib/exportEngine";
+import { ExportModal } from "@/components/boards/ExportModal";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -115,6 +121,9 @@ export function BoardList({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [busyAction, setBusyAction] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [exportBundles, setExportBundles] = useState<ExportBoardBundle[] | null>(
+    null
+  );
 
   // Home keyboard shortcuts (V = toggle Block/List, N = new board)
   useEffect(() => {
@@ -293,24 +302,24 @@ export function BoardList({
     try {
       const items = await Promise.all(
         selectedBoards.map(async (board) => {
-          const [fields, records] = await Promise.all([
+          const [fields, records, rules, viewState] = await Promise.all([
             getFields(board.id),
             getRecords(board.id),
+            getBoardRules(board.id),
+            getBoardViewState(board.id),
           ]);
           return {
-            boardName: board.name,
+            board,
             fields,
             records: records.filter((r) => !r.archived_at),
+            rules,
+            viewState,
           };
         })
       );
-      exportBoardsWorkbook(items);
-      notify.success(
-        "Excel exported",
-        `Exported ${items.length} ${items.length === 1 ? "board" : "boards"} to legerok-boards-export.xlsx.`
-      );
+      setExportBundles(items);
     } catch (err) {
-      console.error("Failed to export boards:", err);
+      console.error("Failed to prepare export:", err);
       notify.error("Export failed", String(err));
     } finally {
       setBusyAction(false);
@@ -727,6 +736,22 @@ export function BoardList({
         destructive
         onConfirm={() => void handleConfirmBulkDelete()}
         onCancel={() => setConfirmDeleteOpen(false)}
+      />
+
+      <ExportModal
+        open={exportBundles !== null}
+        onClose={() => setExportBundles(null)}
+        defaultFileName={
+          exportBundles?.length === 1
+            ? exportBundles[0].board.name
+            : "legerok-boards-export"
+        }
+        bundles={exportBundles ?? []}
+        scopeLabel={
+          exportBundles
+            ? `${exportBundles.length} ${exportBundles.length === 1 ? "board" : "boards"}`
+            : undefined
+        }
       />
     </div>
   );

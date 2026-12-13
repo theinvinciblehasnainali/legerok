@@ -29,7 +29,7 @@ import {
   computeFormLogic,
   computeViolations,
 } from "@/lib/rules/formRules";
-import { exportBoard } from "@/lib/spreadsheet";
+import { ExportModal } from "@/components/boards/ExportModal";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -175,6 +175,9 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
   const [redoStack, setRedoStack] = useState<UndoEntry[]>([]);
   const [undoBusy, setUndoBusy] = useState(false);
+  const [exportTarget, setExportTarget] = useState<"board" | "selected" | null>(
+    null
+  );
 
   async function loadAll(showLoading = false) {
     if (showLoading) setLoading(true);
@@ -279,6 +282,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
       fieldModalOpen ||
       recordModalOpen ||
       inspectedRecordId !== null ||
+      exportTarget !== null ||
       confirmDeleteRecord !== null ||
       confirmBulkDelete;
 
@@ -473,6 +477,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     inspectedRecordId,
     confirmDeleteRecord,
     confirmBulkDelete,
+    exportTarget,
     fields.length,
     records.length,
     viewMode,
@@ -885,12 +890,33 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     }
   }
 
-  function handleBulkExport(format: "xlsx" | "csv") {
-    if (!board || selectedRecordIds.size === 0) return;
-    const selected = filteredAndSortedRecords.filter((r) =>
-      selectedRecordIds.has(r.id)
-    );
-    exportBoard(`${board.name}-selected`, fields, selected, format);
+  function getExportBundles() {
+    if (!board) return { bundles: [], allRecordsBundles: undefined, scopeLabel: undefined, defaultFileName: "board" };
+    const viewState = {
+      sort,
+      filterGroup,
+      viewMode,
+      columnSummaries,
+      kanbanFieldKey: kanbanFieldKey || undefined,
+      calendarFieldKey: calendarFieldKey || undefined,
+    };
+    if (exportTarget === "selected") {
+      const selected = filteredAndSortedRecords.filter((r) =>
+        selectedRecordIds.has(r.id)
+      );
+      return {
+        bundles: [{ board, fields, records: selected, rules, viewState }],
+        allRecordsBundles: undefined,
+        scopeLabel: `${selected.length} selected ${selected.length === 1 ? "row" : "rows"}`,
+        defaultFileName: `${board.name}-selected`,
+      };
+    }
+    return {
+      bundles: [{ board, fields, records: filteredAndSortedRecords, rules, viewState }],
+      allRecordsBundles: [{ board, fields, records, rules, viewState }],
+      scopeLabel: "Current filtered view",
+      defaultFileName: board.name,
+    };
   }
 
   async function handleBulkDeleteConfirmed() {
@@ -1099,37 +1125,15 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
           </Button>
 
           {fields.length > 0 && records.length > 0 && (
-            <>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  exportBoard(
-                    board.name,
-                    fields,
-                    filteredAndSortedRecords,
-                    "xlsx"
-                  )
-                }
-              >
-                <Download className="size-4" />
-                Export Excel
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  exportBoard(
-                    board.name,
-                    fields,
-                    filteredAndSortedRecords,
-                    "csv"
-                  )
-                }
-              >
-                CSV
-              </Button>
-            </>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setExportTarget("board")}
+            >
+              <Download className="size-4" />
+              Export
+            </Button>
           )}
 
           {fields.length > 0 && (
@@ -1468,19 +1472,10 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
                   variant="outline"
                   size="sm"
                   disabled={bulkBusy}
-                  onClick={() => handleBulkExport("xlsx")}
+                  onClick={() => setExportTarget("selected")}
                 >
                   <Download className="size-3.5" />
-                  Export Excel
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={bulkBusy}
-                  onClick={() => handleBulkExport("csv")}
-                >
-                  CSV
+                  Export
                 </Button>
                 <Button
                   type="button"
@@ -1736,6 +1731,20 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
         onConfirm={() => void handleBulkDeleteConfirmed()}
         onCancel={() => setConfirmBulkDelete(false)}
       />
+
+      {(() => {
+        const exportData = getExportBundles();
+        return (
+          <ExportModal
+            open={exportTarget !== null}
+            onClose={() => setExportTarget(null)}
+            defaultFileName={exportData.defaultFileName}
+            bundles={exportData.bundles}
+            allRecordsBundles={exportData.allRecordsBundles}
+            scopeLabel={exportData.scopeLabel}
+          />
+        );
+      })()}
     </div>
   );
 }

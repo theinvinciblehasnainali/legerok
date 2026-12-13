@@ -1,7 +1,43 @@
+use tauri::Manager;
 use tauri_plugin_sql::{Migration, MigrationKind};
 
 mod mail;
 mod oauth;
+
+#[tauri::command]
+fn get_default_export_dir(app: tauri::AppHandle) -> Result<String, String> {
+    let path = app
+        .path()
+        .download_dir()
+        .or_else(|_| app.path().document_dir())
+        .or_else(|_| app.path().home_dir())
+        .map_err(|e| format!("Could not resolve default export directory: {e}"))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn save_export_file(dir: String, file_name: String, bytes: Vec<u8>) -> Result<String, String> {
+    let trimmed_dir = dir.trim();
+    if trimmed_dir.is_empty() {
+        return Err("Export location cannot be empty.".to_string());
+    }
+    let clean_name = file_name
+        .trim()
+        .replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_");
+    if clean_name.is_empty() {
+        return Err("File name cannot be empty.".to_string());
+    }
+
+    let dir_path = std::path::PathBuf::from(trimmed_dir);
+    std::fs::create_dir_all(&dir_path)
+        .map_err(|e| format!("Failed to create directory '{}': {e}", dir_path.display()))?;
+
+    let full_path = dir_path.join(&clean_name);
+    std::fs::write(&full_path, &bytes)
+        .map_err(|e| format!("Failed to write '{}': {e}", full_path.display()))?;
+
+    Ok(full_path.to_string_lossy().into_owned())
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -263,7 +299,10 @@ pub fn run() {
             .build(),
         )
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
+            get_default_export_dir,
+            save_export_file,
             mail::test_mailbox_connection,
             mail::send_smtp_email,
             mail::fetch_imap_inbox,
