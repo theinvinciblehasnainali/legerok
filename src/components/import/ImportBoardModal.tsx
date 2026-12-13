@@ -1,23 +1,36 @@
-import { useState } from "react";
-import type { Field, FieldType, RecordData } from "@/types";
-import { createBoard } from "@/lib/boards";
-import { createField } from "@/lib/fields";
-import { bulkCreateRecords } from "@/lib/records";
+import { useEffect, useState } from "react";
+import type { Board, Field, FieldType, RecordData } from "@/types";
+import { createBoard, getBoards, saveBoardViewState } from "@/lib/boards";
+import { createField, getFields, parseFieldOptions } from "@/lib/fields";
 import { notify } from "@/lib/notifications";
+import { bulkCreateRecords } from "@/lib/records";
+import { restoreBoardRule } from "@/lib/rules/db";
 import {
   coerceCellValue,
   parseSpreadsheetFile,
+  parseWorkbookSheet,
   type DetectedColumn,
   type ParsedSpreadsheet,
 } from "@/lib/spreadsheet";
 import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select } from "@/components/ui/select";
 import { Modal } from "@/components/ui/modal";
-import { FileSpreadsheet, Upload, X } from "lucide-react";
+import { Select } from "@/components/ui/select";
+import {
+  FileSpreadsheet,
+  Sparkles,
+  Upload,
+  X,
+} from "lucide-react";
 
 const IMPORT_TYPES: { value: FieldType; label: string }[] = [
   { value: "text", label: "Text" },
@@ -31,6 +44,7 @@ const IMPORT_TYPES: { value: FieldType; label: string }[] = [
   { value: "multi_select", label: "Multi Select" },
   { value: "checkbox", label: "Checkbox" },
   { value: "url", label: "URL" },
+  { value: "formula", label: "Formula (computed)" },
 ];
 
 interface ImportBoardModalProps {
@@ -44,28 +58,122 @@ export function ImportBoardModal({
   onClose,
   onImported,
 }: ImportBoardModalProps) {
+  const [fileName, setFileName] = useState("");
   const [parsed, setParsed] = useState<ParsedSpreadsheet | null>(null);
   const [boardName, setBoardName] = useState("");
   const [columns, setColumns] = useState<DetectedColumn[]>([]);
+  const [restoreMetaRules, setRestoreMetaRules] = useState(true);
+
+  const [targetMode, setTargetMode] = useState<"new" | "existing">("new");
+  const [existingBoards, setExistingBoards] = useState<Board[]>([]);
+  const [targetBoardId, setTargetBoardId] = useState("");
+  const [targetFields, setTargetFields] = useState<Field[]>([]);
+  const [isDragging, setIsDragging] = useState(false);
+
   const [importing, setImporting] = useState(false);
 
+  useEffect(() => {
+    if (!open) return;
+    void getBoards().then((list) => {
+      setExistingBoards(list);
+      if (list.length > 0 && !targetBoardId) {
+        setTargetBoardId(list[0].id);
+      }
+    });
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || targetMode !== "existing" || !targetBoardId) return;
+    void getFields(targetBoardId).then((fields) => {
+      setTargetFields(fields);
+      setColumns((prev) =>
+        prev.map((col) => {
+          const match = fields.find(
+            (f) => f.name.toLowerCase() === col.header.toLowerCase()
+          );
+          return {
+            ...col,
+            targetFieldId: match?.id ?? "__skip",
+            include: Boolean(match),
+          };
+        })
+      );
+    });
+  }, [open, targetMode, targetBoardId]);
+
   function reset() {
+    setFileName("");
     setParsed(null);
     setBoardName("");
     setColumns([]);
+    setRestoreMetaRules(true);
+    setTargetMode("new");
+    setIsDragging(false);
+  }
+
+  async function loadSelectedFile(file: File) {
+    const ext = file.name.toLowerCase().split(".").pop() ?? "";
+    if (!["xlsx", "xls", "csv", "json"].includes(ext)) {
+      notify.error(
+        "Unsupported file type",
+        "Please choose a single .xlsx, .xls, .csv, or .json file."
+      );
+      return;
+    }
+    try {
+      const result = await parseSpreadsheetFile(file);
+      setFileName(file.name);
+      setParsed(result);
+      setBoardName(result.suggestedBoardName);
+      setColumns(result.columns);
+      setRestoreMetaRules(Boolean(result.matchedMeta));
+      setTargetMode("new");
+    } catch (err) {
+      notify.error(
+        "Failed to read file",
+        err instanceof Error ? err.message : String(err)
+      );
+    }
   }
 
   async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
+    await loadSelectedFile(file);
+  }
+
+  async function handleFileDrop(e: React.DragEvent<HTMLLabelElement>) {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+    const files = e.dataTransfer.files;
+    if (!files || files.length === 0) return;
+    if (files.length > 1) {
+      notify.warning(
+        "One file at a time",
+        "Please drop only a single file to import."
+      );
+      return;
+    }
+    await loadSelectedFile(files[0]);
+  }
+
+  function handleSheetChange(nextSheet: string) {
+    if (!parsed?.workbook) return;
     try {
-      const result = await parseSpreadsheetFile(file);
-      setParsed(result);
-      setBoardName(result.suggestedBoardName);
-      setColumns(result.columns);
+      const next = parseWorkbookSheet(
+        parsed.workbook,
+        fileName,
+        nextSheet,
+        parsed.metaBundles
+      );
+      setParsed(next);
+      setBoardName(next.suggestedBoardName);
+      setColumns(next.columns);
+      setRestoreMetaRules(Boolean(next.matchedMeta));
     } catch (err) {
       notify.error(
-        "Failed to read spreadsheet",
+        "Failed to switch sheet",
         err instanceof Error ? err.message : String(err)
       );
     }
@@ -77,24 +185,153 @@ export function ImportBoardModal({
     );
   }
 
+  async function handleJsonRestore() {
+    if (!parsed?.jsonBundles || parsed.jsonBundles.length === 0) return;
+    setImporting(true);
+    try {
+      let lastBoardId = "";
+      let totalRecords = 0;
+      let totalRules = 0;
+
+      for (let i = 0; i < parsed.jsonBundles.length; i++) {
+        const bundle = parsed.jsonBundles[i];
+        const name =
+          i === 0 && parsed.jsonBundles.length === 1 && boardName.trim()
+            ? boardName.trim()
+            : bundle.board.name;
+        const board = await createBoard(
+          name,
+          bundle.board.description ?? undefined
+        );
+        lastBoardId = board.id;
+
+        for (const f of bundle.fields) {
+          await createField(board.id, {
+            name: f.name,
+            key: f.key,
+            type: f.type,
+            options: parseFieldOptions(f.options),
+            required: f.required === 1,
+          });
+        }
+
+        const rows: RecordData[] = bundle.records.map((rec) => {
+          try {
+            return JSON.parse(rec.data) as RecordData;
+          } catch {
+            return {};
+          }
+        });
+        if (rows.length > 0) {
+          await bulkCreateRecords(board.id, rows);
+          totalRecords += rows.length;
+        }
+
+        for (const rule of bundle.rules) {
+          await restoreBoardRule(board.id, rule);
+          totalRules++;
+        }
+
+        if (bundle.viewState) {
+          await saveBoardViewState(board.id, bundle.viewState);
+        }
+      }
+
+      notify.success(
+        "Backup restored",
+        `Restored ${parsed.jsonBundles.length} ${parsed.jsonBundles.length === 1 ? "board" : "boards"}, ${totalRecords} records, and ${totalRules} rules.`
+      );
+      reset();
+      await onImported(lastBoardId);
+    } catch (err) {
+      notify.error(
+        "Restore failed",
+        err instanceof Error ? err.message : String(err)
+      );
+    } finally {
+      setImporting(false);
+    }
+  }
+
   async function handleImport() {
-    if (!parsed || !boardName.trim()) return;
+    if (!parsed) return;
+    if (parsed.kind === "json") {
+      await handleJsonRestore();
+      return;
+    }
+
+    if (targetMode === "existing") {
+      if (!targetBoardId) return;
+      const mapped = columns.filter(
+        (c) => c.targetFieldId && c.targetFieldId !== "__skip"
+      );
+      if (mapped.length === 0) {
+        notify.warning(
+          "No columns mapped",
+          "Map at least one column to an existing field."
+        );
+        return;
+      }
+
+      setImporting(true);
+      try {
+        const fieldById = new Map(targetFields.map((f) => [f.id, f]));
+        const recordsToInsert: RecordData[] = parsed.rawRows.map((row) => {
+          const data: RecordData = {};
+          for (const col of mapped) {
+            const target = fieldById.get(col.targetFieldId!);
+            if (!target || target.type === "formula") continue;
+            data[target.key] = coerceCellValue(
+              row[col.index],
+              target.type,
+              parseFieldOptions(target.options)
+            );
+          }
+          return data;
+        });
+
+        await bulkCreateRecords(targetBoardId, recordsToInsert);
+        notify.success(
+          "Rows imported",
+          `Added ${recordsToInsert.length} records to the selected board.`
+        );
+        reset();
+        await onImported(targetBoardId);
+      } catch (err) {
+        notify.error(
+          "Import failed",
+          err instanceof Error ? err.message : String(err)
+        );
+      } finally {
+        setImporting(false);
+      }
+      return;
+    }
+
+    if (!boardName.trim()) return;
     const included = columns.filter((c) => c.include && c.fieldName.trim());
     if (included.length === 0) {
-      notify.warning("No columns selected", "Select at least one column to import.");
+      notify.warning(
+        "No columns selected",
+        "Select at least one column to import."
+      );
       return;
     }
 
     setImporting(true);
     try {
-      const board = await createBoard(boardName.trim());
+      const board = await createBoard(
+        boardName.trim(),
+        parsed.matchedMeta?.board.description ?? undefined
+      );
 
       const createdFields: { col: DetectedColumn; field: Field }[] = [];
       for (const col of included) {
-        let options = col.options ?? null;
+        let options = col.options ? { ...col.options } : null;
         if (
-          (col.fieldType === "single_select" || col.fieldType === "multi_select") &&
-          !options
+          (col.fieldType === "single_select" ||
+            col.fieldType === "multi_select") &&
+          (!options?.choices || options.choices.length === 0)
         ) {
           const unique = Array.from(
             new Set(
@@ -103,13 +340,15 @@ export function ImportBoardModal({
                 .filter(Boolean)
             )
           ).slice(0, 50);
-          options = { choices: unique };
+          options = { ...options, choices: unique };
         }
 
         const field = await createField(board.id, {
           name: col.fieldName.trim(),
+          key: col.preservedKey,
           type: col.fieldType,
           options,
+          required: col.required,
         });
         createdFields.push({ col, field });
       }
@@ -117,15 +356,36 @@ export function ImportBoardModal({
       const recordsToInsert: RecordData[] = parsed.rawRows.map((row) => {
         const data: RecordData = {};
         for (const { col, field } of createdFields) {
-          data[field.key] = coerceCellValue(row[col.index], field.type);
+          if (field.type === "formula" || col.options?.formula) continue;
+          data[field.key] = coerceCellValue(
+            row[col.index],
+            field.type,
+            col.options
+          );
         }
         return data;
       });
 
-      await bulkCreateRecords(board.id, recordsToInsert);
+      if (recordsToInsert.length > 0) {
+        await bulkCreateRecords(board.id, recordsToInsert);
+      }
+
+      let restoredRulesCount = 0;
+      if (parsed.matchedMeta && restoreMetaRules) {
+        for (const rule of parsed.matchedMeta.rules) {
+          await restoreBoardRule(board.id, rule);
+          restoredRulesCount++;
+        }
+        if (parsed.matchedMeta.viewState) {
+          await saveBoardViewState(board.id, parsed.matchedMeta.viewState);
+        }
+      }
+
       notify.success(
         "Spreadsheet imported",
-        `Created "${board.name}" with ${createdFields.length} fields and ${recordsToInsert.length} records.`
+        restoredRulesCount > 0
+          ? `Created "${board.name}" with ${createdFields.length} fields, ${recordsToInsert.length} records, and ${restoredRulesCount} rules.`
+          : `Created "${board.name}" with ${createdFields.length} fields and ${recordsToInsert.length} records.`
       );
       reset();
       await onImported(board.id);
@@ -138,6 +398,9 @@ export function ImportBoardModal({
       setImporting(false);
     }
   }
+
+  const allSelected =
+    columns.length > 0 && columns.every((c) => c.include);
 
   return (
     <Modal
@@ -152,7 +415,7 @@ export function ImportBoardModal({
         <CardHeader className="flex flex-row items-center justify-between border-b pb-4">
           <CardTitle className="flex items-center gap-2">
             <FileSpreadsheet className="size-5 text-primary" />
-            Import Spreadsheet
+            Import Data
           </CardTitle>
           <Button
             variant="ghost"
@@ -168,68 +431,274 @@ export function ImportBoardModal({
 
         <CardContent className="flex-1 overflow-y-auto space-y-5 pt-4">
           {!parsed ? (
-            <label className="flex flex-col items-center justify-center border-2 border-dashed rounded-2xl p-10 cursor-pointer hover:bg-muted/30 transition-colors text-center space-y-2">
+            <label
+              onDragEnter={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setIsDragging(true);
+              }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (!isDragging) setIsDragging(true);
+              }}
+              onDragLeave={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setIsDragging(false);
+              }}
+              onDrop={(e) => void handleFileDrop(e)}
+              className={`flex flex-col items-center justify-center border-2 border-dashed rounded-2xl p-10 cursor-pointer transition-colors text-center space-y-2 ${
+                isDragging
+                  ? "border-primary bg-primary/10"
+                  : "hover:bg-muted/30"
+              }`}
+            >
               <Upload className="size-8 text-muted-foreground" />
               <p className="text-sm font-medium">
-                Choose an Excel (.xlsx, .xls) or CSV (.csv) file
+                Drag &amp; drop or choose an Excel (.xlsx, .xls), CSV (.csv), or LegeRok Backup (.json) file
               </p>
               <p className="text-xs text-muted-foreground">
-                First row will be used as column headers.
+                LegeRok exports with board settings or .json backups restore field types, formulas, and rules automatically.
               </p>
               <input
                 type="file"
-                accept=".xlsx,.xls,.csv"
+                accept=".xlsx,.xls,.csv,.json"
                 onChange={(e) => void handleFileChange(e)}
                 className="hidden"
               />
             </label>
+          ) : parsed.kind === "json" ? (
+            <div className="space-y-4">
+              <div className="rounded-xl border border-primary/30 bg-primary/5 p-3.5 flex items-start gap-2.5 text-xs">
+                <Sparkles className="size-4 text-primary shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-medium text-foreground">
+                    LegeRok Backup Detected ({parsed.jsonBundles?.length ?? 0}{" "}
+                    {parsed.jsonBundles?.length === 1 ? "board" : "boards"})
+                  </p>
+                  <p className="text-muted-foreground mt-0.5">
+                    All fields, formulas, choices, decimal precision, records, rules, and view settings will be restored.
+                  </p>
+                </div>
+              </div>
+
+              {parsed.jsonBundles?.length === 1 && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="import-json-board-name">Board Name</Label>
+                  <Input
+                    id="import-json-board-name"
+                    value={boardName}
+                    onChange={(e) => setBoardName(e.target.value)}
+                  />
+                </div>
+              )}
+
+              <div className="border rounded-xl divide-y max-h-60 overflow-y-auto">
+                {parsed.jsonBundles?.map((b, idx) => (
+                  <div
+                    key={`${b.board.id}-${idx}`}
+                    className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm"
+                  >
+                    <span className="font-medium truncate">{b.board.name}</span>
+                    <span className="text-xs text-muted-foreground shrink-0">
+                      {b.fields.length} fields · {b.records.length} records ·{" "}
+                      {b.rules.length} rules
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
           ) : (
             <>
-              <div className="space-y-1.5">
-                <Label htmlFor="import-board-name">New Board Name</Label>
-                <Input
-                  id="import-board-name"
-                  value={boardName}
-                  onChange={(e) => setBoardName(e.target.value)}
-                />
+              {parsed.matchedMeta && (
+                <div className="rounded-xl border border-primary/30 bg-primary/5 p-3.5 space-y-2 text-xs">
+                  <div className="flex items-start gap-2.5">
+                    <Sparkles className="size-4 text-primary shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-medium text-foreground">
+                        LegeRok board settings detected
+                      </p>
+                      <p className="text-muted-foreground mt-0.5">
+                        Exact field types, formulas, choices, and decimals are pre-mapped while using the sheet for live row data.
+                      </p>
+                    </div>
+                  </div>
+                  {targetMode === "new" && parsed.matchedMeta.rules.length > 0 && (
+                    <label className="flex items-center gap-2 pl-6 cursor-pointer select-none text-foreground">
+                      <Checkbox
+                        checked={restoreMetaRules}
+                        onChange={(e) => setRestoreMetaRules(e.target.checked)}
+                      />
+                      <span>
+                        Restore {parsed.matchedMeta.rules.length}{" "}
+                        {parsed.matchedMeta.rules.length === 1 ? "rule" : "rules"}{" "}
+                        (formatting, reminders, validation) &amp; view state
+                      </span>
+                    </label>
+                  )}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {existingBoards.length > 0 && (
+                  <div className="space-y-1.5">
+                    <Label>Import destination</Label>
+                    <Select
+                      value={targetMode}
+                      onValueChange={(v) => setTargetMode(v as "new" | "existing")}
+                      options={[
+                        { value: "new", label: "Create a new board" },
+                        { value: "existing", label: "Add rows to existing board" },
+                      ]}
+                    />
+                  </div>
+                )}
+
+                {parsed.sheetNames.length > 1 && (
+                  <div className="space-y-1.5">
+                    <Label>Worksheet</Label>
+                    <Select
+                      value={parsed.selectedSheet}
+                      onValueChange={handleSheetChange}
+                      options={parsed.sheetNames.map((s) => ({
+                        value: s,
+                        label: s,
+                      }))}
+                    />
+                  </div>
+                )}
+
+                {targetMode === "new" ? (
+                  <div className="space-y-1.5 sm:col-span-2">
+                    <Label htmlFor="import-board-name">New Board Name</Label>
+                    <Input
+                      id="import-board-name"
+                      value={boardName}
+                      onChange={(e) => setBoardName(e.target.value)}
+                    />
+                  </div>
+                ) : (
+                  <div className="space-y-1.5 sm:col-span-2">
+                    <Label>Target Board</Label>
+                    <Select
+                      value={targetBoardId}
+                      onValueChange={setTargetBoardId}
+                      options={existingBoards.map((b) => ({
+                        value: b.id,
+                        label: b.name,
+                      }))}
+                    />
+                  </div>
+                )}
               </div>
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs text-muted-foreground">
-                  <span>Map Columns ({columns.filter((c) => c.include).length} selected)</span>
+                  <div className="flex items-center gap-2">
+                    <span>
+                      Map Columns (
+                      {targetMode === "existing"
+                        ? columns.filter(
+                            (c) => c.targetFieldId && c.targetFieldId !== "__skip"
+                          ).length
+                        : columns.filter((c) => c.include).length}{" "}
+                      selected)
+                    </span>
+                    {targetMode === "new" && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setColumns((prev) =>
+                            prev.map((c) => ({ ...c, include: !allSelected }))
+                          )
+                        }
+                        className="text-primary hover:underline"
+                      >
+                        {allSelected ? "Deselect all" : "Select all"}
+                      </button>
+                    )}
+                  </div>
                   <span>{parsed.rawRows.length} rows detected</span>
                 </div>
+
                 <div className="border rounded-xl divide-y max-h-72 overflow-y-auto">
-                  {columns.map((col, idx) => (
-                    <div
-                      key={col.index}
-                      className="flex items-center gap-3 p-2.5 text-sm"
-                    >
-                      <Checkbox
-                        checked={col.include}
-                        onChange={(e) =>
-                          updateColumn(idx, { include: e.target.checked })
-                        }
-                      />
-                      <Input
-                        value={col.fieldName}
-                        disabled={!col.include}
-                        onChange={(e) =>
-                          updateColumn(idx, { fieldName: e.target.value })
-                        }
-                        className="h-8 flex-1"
-                      />
-                      <Select
-                        className="w-40 shrink-0"
-                        value={col.fieldType}
-                        disabled={!col.include}
-                        onValueChange={(next) =>
-                          updateColumn(idx, { fieldType: next })
-                        }
-                        options={IMPORT_TYPES}
-                      />
-                    </div>
-                  ))}
+                  {columns.map((col, idx) => {
+                    const sampleVal = parsed.rawRows[0]?.[col.index];
+                    const sampleStr =
+                      sampleVal !== undefined &&
+                      sampleVal !== null &&
+                      String(sampleVal).trim() !== ""
+                        ? String(sampleVal).trim()
+                        : "";
+                    return (
+                      <div
+                        key={col.index}
+                        className="flex items-center gap-3 p-2.5 text-sm"
+                      >
+                        {targetMode === "new" && (
+                          <Checkbox
+                            checked={col.include}
+                            onChange={(e) =>
+                              updateColumn(idx, { include: e.target.checked })
+                            }
+                          />
+                        )}
+                        <div className="flex-1 min-w-0">
+                          {targetMode === "new" ? (
+                            <Input
+                              value={col.fieldName}
+                              disabled={!col.include}
+                              onChange={(e) =>
+                                updateColumn(idx, { fieldName: e.target.value })
+                              }
+                              className="h-8"
+                            />
+                          ) : (
+                            <p className="font-medium truncate text-sm">
+                              {col.header}
+                            </p>
+                          )}
+                          {sampleStr && (
+                            <p className="text-[11px] text-muted-foreground truncate mt-0.5">
+                              Sample: {sampleStr}
+                            </p>
+                          )}
+                        </div>
+                        {targetMode === "new" ? (
+                          <Select
+                            className="w-44 shrink-0"
+                            value={col.fieldType}
+                            disabled={!col.include}
+                            onValueChange={(next) =>
+                              updateColumn(idx, { fieldType: next as FieldType })
+                            }
+                            options={IMPORT_TYPES}
+                          />
+                        ) : (
+                          <Select
+                            className="w-48 shrink-0"
+                            value={col.targetFieldId ?? "__skip"}
+                            onValueChange={(next) =>
+                              updateColumn(idx, {
+                                targetFieldId: next,
+                                include: next !== "__skip",
+                              })
+                            }
+                            options={[
+                              { value: "__skip", label: "— Skip column —" },
+                              ...targetFields
+                                .filter((f) => f.type !== "formula")
+                                .map((f) => ({
+                                  value: f.id,
+                                  label: `${f.name} (${f.type})`,
+                                })),
+                            ]}
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </>
@@ -250,11 +719,20 @@ export function ImportBoardModal({
           {parsed && (
             <Button
               onClick={() => void handleImport()}
-              disabled={importing || !boardName.trim()}
+              disabled={
+                importing ||
+                (parsed.kind === "spreadsheet" &&
+                  targetMode === "new" &&
+                  !boardName.trim())
+              }
             >
               {importing
                 ? "Importing..."
-                : `Create Board & Import ${parsed.rawRows.length} Rows`}
+                : parsed.kind === "json"
+                  ? "Restore Backup"
+                  : targetMode === "existing"
+                    ? `Import ${parsed.rawRows.length} Rows`
+                    : `Create Board & Import ${parsed.rawRows.length} Rows`}
             </Button>
           )}
         </CardFooter>

@@ -32,6 +32,7 @@ export async function createField(
   boardId: string,
   input: {
     name: string;
+    key?: string;
     type: FieldType;
     options?: FieldOptions | null;
     required?: boolean;
@@ -40,9 +41,9 @@ export async function createField(
   const db = await getDb();
   const existing = await getFields(boardId);
 
-  // Ensure unique key within the board
+  // Ensure unique key within the board (preferring provided key on round-trip import)
   const usedKeys = new Set(existing.map((f) => f.key));
-  const baseKey = slugifyKey(input.name);
+  const baseKey = input.key?.trim() || slugifyKey(input.name);
   let key = baseKey;
   let suffix = 2;
   while (usedKeys.has(key)) {

@@ -447,6 +447,17 @@ async function insertRule(
   );
 }
 
+export async function restoreBoardRule(
+  boardId: string,
+  rule: AnyRule
+): Promise<void> {
+  await insertRule(rule.kind, boardId, {
+    name: rule.name,
+    enabled: rule.enabled,
+    config: rule.config,
+  });
+}
+
 async function updateRuleRow(
   id: string,
   input: { name: string; enabled: boolean; config: unknown }

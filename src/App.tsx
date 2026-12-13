@@ -279,6 +279,7 @@ function App() {
       }
       if (mod && e.shiftKey && key === "i") {
         e.preventDefault();
+        e.stopPropagation();
         setImportOpen(true);
         return;
       }
@@ -322,8 +323,9 @@ function App() {
         setShortcutsOpen((v) => !v);
       }
     }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, { capture: true });
+    return () =>
+      window.removeEventListener("keydown", onKeyDown, { capture: true });
   }, []);
 
   const activeModules = useMemo(

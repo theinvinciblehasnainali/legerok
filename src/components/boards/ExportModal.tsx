@@ -247,8 +247,7 @@ export function ExportModal({
                     onChange={(e) => setIncludeMetaSheet(e.target.checked)}
                   />
                   <span>
-                    Include <code className="text-xs font-mono">_LegeRok_Meta</code>{" "}
-                    schema &amp; rules sheet (lossless re-import)
+                    Include board settings &amp; rules for lossless re-import
                   </span>
                 </label>
               </div>

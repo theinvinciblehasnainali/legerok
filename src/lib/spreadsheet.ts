@@ -1,7 +1,17 @@
 import * as XLSX from "xlsx";
-import type { Field, FieldOptions, FieldType, RecordData, RecordItem } from "@/types";
+import type {
+  Field,
+  FieldOptions,
+  FieldType,
+  RecordData,
+  RecordItem,
+} from "@/types";
+import type { ExportBoardBundle } from "./exportEngine";
+import { parseFieldOptions } from "./fields";
 import { enrichRecordDataWithFormulas } from "./formula";
 import { parseRecordData } from "./records";
+
+const META_SHEET_NAME = "_LegeRok_Meta";
 
 export function exportBoard(
   boardName: string,
@@ -24,10 +34,12 @@ export function exportBoard(
 
   const worksheet = XLSX.utils.aoa_to_sheet([headers, ...rows]);
   const workbook = XLSX.utils.book_new();
-  const safeSheetName = boardName.slice(0, 31).replace(/[\\/?*[\]]/g, "_") || "Board";
+  const safeSheetName =
+    boardName.slice(0, 31).replace(/[\\/?*[\]]/g, "_") || "Board";
   XLSX.utils.book_append_sheet(workbook, worksheet, safeSheetName);
 
-  const safeFileName = boardName.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "board";
+  const safeFileName =
+    boardName.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "board";
   XLSX.writeFile(workbook, `${safeFileName}.${format}`, {
     bookType: format,
   });
@@ -81,12 +93,22 @@ export interface DetectedColumn {
   fieldName: string;
   fieldType: FieldType;
   options?: FieldOptions;
+  required?: boolean;
+  preservedKey?: string;
+  targetFieldId?: string;
 }
 
 export interface ParsedSpreadsheet {
+  kind: "spreadsheet" | "json";
   suggestedBoardName: string;
+  sheetNames: string[];
+  selectedSheet: string;
   columns: DetectedColumn[];
   rawRows: unknown[][];
+  workbook?: XLSX.WorkBook;
+  metaBundles?: ExportBoardBundle[];
+  matchedMeta?: ExportBoardBundle;
+  jsonBundles?: ExportBoardBundle[];
 }
 
 function detectColumnType(values: unknown[]): {
@@ -119,8 +141,18 @@ function detectColumnType(values: unknown[]): {
     return { type: "date" };
   }
 
+  const dateTimeRegex = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/;
+  if (nonEmpty.every((v) => dateTimeRegex.test(v))) {
+    return { type: "datetime" };
+  }
+
   const unique = Array.from(new Set(nonEmpty));
-  if (nonEmpty.length >= 4 && unique.length <= 8 && unique.length <= nonEmpty.length / 2) {
+  if (
+    nonEmpty.length >= 8 &&
+    unique.length <= 6 &&
+    unique.length <= nonEmpty.length * 0.35 &&
+    unique.every((u) => u.length <= 32)
+  ) {
     return { type: "single_select", options: { choices: unique } };
   }
 
@@ -131,22 +163,90 @@ function detectColumnType(values: unknown[]): {
   return { type: "text" };
 }
 
-export async function parseSpreadsheetFile(file: File): Promise<ParsedSpreadsheet> {
-  const buffer = await file.arrayBuffer();
-  const workbook = XLSX.read(buffer, { type: "array" });
-  const firstSheetName = workbook.SheetNames[0];
-  const sheet = workbook.Sheets[firstSheetName];
-  const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+function extractMetaBundles(workbook: XLSX.WorkBook): ExportBoardBundle[] | undefined {
+  if (!workbook.SheetNames.includes(META_SHEET_NAME)) return undefined;
+  const metaSheet = workbook.Sheets[META_SHEET_NAME];
+  const rows = XLSX.utils.sheet_to_json<unknown[]>(metaSheet, {
     header: 1,
     defval: "",
   });
+  const jsonText = rows
+    .map((r) => (Array.isArray(r) ? String(r[0] ?? "") : ""))
+    .join("");
+  if (!jsonText.trim()) return undefined;
+  try {
+    const parsed = JSON.parse(jsonText) as {
+      app?: string;
+      boards?: ExportBoardBundle[];
+    };
+    if (parsed.app === "LegeRok" && Array.isArray(parsed.boards)) {
+      return parsed.boards;
+    }
+  } catch {
+    // ignore malformed meta sheet
+  }
+  return undefined;
+}
+
+function matchMetaBoardForSheet(
+  metaBundles: ExportBoardBundle[] | undefined,
+  sheetName: string,
+  sheetIndex: number
+): ExportBoardBundle | undefined {
+  if (!metaBundles || metaBundles.length === 0) return undefined;
+  if (metaBundles.length === 1) return metaBundles[0];
+  const lower = sheetName.toLowerCase();
+  const byName = metaBundles.find((b) => {
+    const safe =
+      b.board.name
+        .slice(0, 31)
+        .replace(/[\\/?*[\]:]/g, "_")
+        .trim()
+        .toLowerCase() || "board";
+    return safe === lower;
+  });
+  return byName ?? metaBundles[sheetIndex];
+}
+
+export function parseWorkbookSheet(
+  workbook: XLSX.WorkBook,
+  fileName: string,
+  requestedSheet?: string,
+  metaBundles?: ExportBoardBundle[]
+): ParsedSpreadsheet {
+  const dataSheetNames = workbook.SheetNames.filter(
+    (n) => n !== META_SHEET_NAME
+  );
+  if (dataSheetNames.length === 0) {
+    throw new Error("The selected spreadsheet has no data sheets.");
+  }
+
+  const selectedSheet =
+    requestedSheet && dataSheetNames.includes(requestedSheet)
+      ? requestedSheet
+      : dataSheetNames[0];
+  const sheetIdx = dataSheetNames.indexOf(selectedSheet);
+  const matchedMeta = matchMetaBoardForSheet(
+    metaBundles,
+    selectedSheet,
+    sheetIdx
+  );
+
+  const sheet = workbook.Sheets[selectedSheet];
+  const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+    header: 1,
+    defval: "",
+    raw: true,
+  });
 
   const nonEmptyRows = matrix.filter(
-    (row) => Array.isArray(row) && row.some((cell) => String(cell ?? "").trim() !== "")
+    (row) =>
+      Array.isArray(row) &&
+      row.some((cell) => String(cell ?? "").trim() !== "")
   );
 
   if (nonEmptyRows.length === 0) {
-    throw new Error("The selected spreadsheet is empty.");
+    throw new Error(`Sheet "${selectedSheet}" is empty.`);
   }
 
   const headerRow = nonEmptyRows[0];
@@ -154,6 +254,23 @@ export async function parseSpreadsheetFile(file: File): Promise<ParsedSpreadshee
 
   const columns: DetectedColumn[] = headerRow.map((cell, index) => {
     const header = String(cell ?? "").trim() || `Column ${index + 1}`;
+    const metaField = matchedMeta?.fields.find(
+      (f) => f.name.toLowerCase() === header.toLowerCase()
+    );
+
+    if (metaField) {
+      return {
+        index,
+        header,
+        include: true,
+        fieldName: metaField.name,
+        fieldType: metaField.type,
+        options: parseFieldOptions(metaField.options),
+        required: metaField.required === 1,
+        preservedKey: metaField.key,
+      };
+    }
+
     const sampleValues = dataRows.slice(0, 50).map((r) => r[index]);
     const detected = detectColumnType(sampleValues);
 
@@ -167,32 +284,106 @@ export async function parseSpreadsheetFile(file: File): Promise<ParsedSpreadshee
     };
   });
 
-  const baseName = file.name.replace(/\.[^.]+$/, "").trim() || "Imported Board";
+  const baseName =
+    matchedMeta?.board.name ||
+    (dataSheetNames.length > 1 ? selectedSheet : "") ||
+    fileName.replace(/\.[^.]+$/, "").trim() ||
+    "Imported Board";
 
   return {
+    kind: "spreadsheet",
     suggestedBoardName: baseName,
+    sheetNames: dataSheetNames,
+    selectedSheet,
     columns,
     rawRows: dataRows,
+    workbook,
+    metaBundles,
+    matchedMeta,
   };
 }
 
-export function coerceCellValue(raw: unknown, type: FieldType): RecordData[string] {
-  if (raw === null || raw === undefined) return "";
+export async function parseSpreadsheetFile(
+  file: File
+): Promise<ParsedSpreadsheet> {
+  if (file.name.toLowerCase().endsWith(".json")) {
+    const text = await file.text();
+    let parsed: { app?: string; boards?: ExportBoardBundle[] };
+    try {
+      parsed = JSON.parse(text) as {
+        app?: string;
+        boards?: ExportBoardBundle[];
+      };
+    } catch {
+      throw new Error("Invalid JSON file.");
+    }
+    if (parsed.app !== "LegeRok" || !Array.isArray(parsed.boards) || parsed.boards.length === 0) {
+      throw new Error("This JSON file is not a valid LegeRok backup.");
+    }
+    const first = parsed.boards[0];
+    return {
+      kind: "json",
+      suggestedBoardName: first.board.name,
+      sheetNames: [],
+      selectedSheet: "",
+      columns: [],
+      rawRows: [],
+      jsonBundles: parsed.boards,
+    };
+  }
+
+  const buffer = await file.arrayBuffer();
+  const workbook = XLSX.read(buffer, { type: "array", cellDates: false });
+  const metaBundles = extractMetaBundles(workbook);
+  return parseWorkbookSheet(workbook, file.name, undefined, metaBundles);
+}
+
+export function coerceCellValue(
+  raw: unknown,
+  type: FieldType,
+  options?: FieldOptions
+): RecordData[string] {
+  if (type === "formula") return "";
+  if (raw === null || raw === undefined) {
+    return type === "multi_select" ? [] : type === "checkbox" ? false : "";
+  }
   const str = String(raw).trim();
-  if (str === "") return type === "multi_select" ? [] : type === "checkbox" ? false : "";
+  if (str === "") {
+    return type === "multi_select" ? [] : type === "checkbox" ? false : "";
+  }
 
   switch (type) {
     case "number": {
       const n = Number(str);
-      return Number.isNaN(n) ? null : n;
+      if (Number.isNaN(n)) return null;
+      return options?.decimals !== undefined
+        ? Number(n.toFixed(options.decimals))
+        : n;
     }
     case "checkbox":
       return ["true", "yes", "1"].includes(str.toLowerCase());
-    case "multi_select":
+    case "multi_select": {
+      const known = options?.choices ?? [];
+      if (known.some((c) => c.includes(","))) {
+        const matched: string[] = [];
+        let remaining = str;
+        for (const choice of [...known].sort((a, b) => b.length - a.length)) {
+          if (remaining.includes(choice)) {
+            matched.push(choice);
+            remaining = remaining.replace(choice, "");
+          }
+        }
+        const extras = remaining
+          .split(/[;,]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        return Array.from(new Set([...matched, ...extras]));
+      }
       return str
         .split(/[;,]+/)
         .map((s) => s.trim())
         .filter(Boolean);
+    }
     default:
       return str;
   }
