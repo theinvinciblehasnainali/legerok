@@ -497,6 +497,8 @@ function App() {
         enabledModuleIds={enabledModuleIds}
         onToggleModule={handleToggleModule}
         onOpenModule={(moduleId) => navigateTo({ type: "module", moduleId })}
+        onOpenImport={() => setImportOpen(true)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
         onClose={() => setSettingsOpen(false)}
       />
 
