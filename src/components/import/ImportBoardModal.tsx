@@ -3,10 +3,21 @@ import type { Board, Field, FieldType, RecordData } from "@/types";
 import { createBoard, getBoards, saveBoardViewState } from "@/lib/boards";
 import { createField, getFields, parseFieldOptions } from "@/lib/fields";
 import { notify } from "@/lib/notifications";
-import { bulkCreateRecords, bulkRestoreRecords } from "@/lib/records";
-import { restoreBoardRule } from "@/lib/rules/db";
+import {
+  bulkCreateRecords,
+  bulkRestoreRecords,
+  createRecord,
+  getRecords,
+} from "@/lib/records";
+import { getBoardRules, restoreBoardRule } from "@/lib/rules/db";
+import {
+  computeDuplicateViolations,
+  computeFormLogic,
+  computeViolations,
+} from "@/lib/rules/formRules";
 import {
   coerceCellValue,
+  findRoundTripWarnings,
   parseSpreadsheetFile,
   parseWorkbookSheet,
   type DetectedColumn,
@@ -26,6 +37,7 @@ import { Label } from "@/components/ui/label";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
 import {
+  AlertTriangle,
   FileSpreadsheet,
   Sparkles,
   Upload,
@@ -68,6 +80,7 @@ export function ImportBoardModal({
   const [existingBoards, setExistingBoards] = useState<Board[]>([]);
   const [targetBoardId, setTargetBoardId] = useState("");
   const [targetFields, setTargetFields] = useState<Field[]>([]);
+  const [checkRulesOnAppend, setCheckRulesOnAppend] = useState(true);
   const [isDragging, setIsDragging] = useState(false);
 
   const [importing, setImporting] = useState(false);
@@ -305,11 +318,60 @@ export function ImportBoardModal({
           return data;
         });
 
-        await bulkCreateRecords(targetBoardId, recordsToInsert);
-        notify.success(
-          "Rows imported",
-          `Added ${recordsToInsert.length} records to the selected board.`
-        );
+        if (checkRulesOnAppend) {
+          const [existingRecords, boardRules] = await Promise.all([
+            getRecords(targetBoardId),
+            getBoardRules(targetBoardId),
+          ]);
+          const pool = [...existingRecords];
+          let added = 0;
+          let skipped = 0;
+
+          for (const data of recordsToInsert) {
+            const logic = computeFormLogic(boardRules, targetFields, data, null);
+            const violations = [
+              ...computeViolations(boardRules, targetFields, data, null, logic.hidden),
+              ...computeDuplicateViolations(
+                boardRules,
+                targetFields,
+                data,
+                pool,
+                null,
+                logic.hidden
+              ),
+            ];
+            if (violations.some((v) => v.severity === "error")) {
+              skipped++;
+              continue;
+            }
+            const created = await createRecord(targetBoardId, data);
+            pool.push(created);
+            added++;
+          }
+
+          if (skipped === 0) {
+            notify.success(
+              "Rows imported",
+              `Added ${added} ${added === 1 ? "record" : "records"} to the selected board.`
+            );
+          } else if (added > 0) {
+            notify.warning(
+              "Partially imported",
+              `Added ${added}; skipped ${skipped} blocked by validation or duplicate rules.`
+            );
+          } else {
+            notify.error(
+              "Import blocked",
+              `All ${skipped} rows were blocked by validation or duplicate rules.`
+            );
+          }
+        } else {
+          await bulkCreateRecords(targetBoardId, recordsToInsert);
+          notify.success(
+            "Rows imported",
+            `Added ${recordsToInsert.length} records to the selected board.`
+          );
+        }
         reset();
         await onImported(targetBoardId);
       } catch (err) {
@@ -416,6 +478,10 @@ export function ImportBoardModal({
 
   const allSelected =
     columns.length > 0 && columns.every((c) => c.include);
+  const roundTripWarnings =
+    parsed?.kind === "spreadsheet" && targetMode === "new"
+      ? findRoundTripWarnings(parsed.matchedMeta, columns)
+      : { missingColumns: [], affectedRules: [] };
 
   return (
     <Modal
@@ -555,6 +621,24 @@ export function ImportBoardModal({
                 </div>
               )}
 
+              {roundTripWarnings.missingColumns.length > 0 && (
+                <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 flex items-start gap-2.5 text-xs text-amber-800 dark:text-amber-300">
+                  <AlertTriangle className="size-4 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <p className="font-medium">
+                      Missing or renamed columns:{" "}
+                      {roundTripWarnings.missingColumns.join(", ")}
+                    </p>
+                    {roundTripWarnings.affectedRules.length > 0 && (
+                      <p className="opacity-90">
+                        Rules referencing these columns may need review after import:{" "}
+                        {roundTripWarnings.affectedRules.join(", ")}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {existingBoards.length > 0 && (
                   <div className="space-y-1.5">
@@ -611,16 +695,27 @@ export function ImportBoardModal({
                     />
                   </div>
                 ) : (
-                  <div className="space-y-1.5 sm:col-span-2">
-                    <Label>Target Board</Label>
-                    <Select
-                      value={targetBoardId}
-                      onValueChange={setTargetBoardId}
-                      options={existingBoards.map((b) => ({
-                        value: b.id,
-                        label: b.name,
-                      }))}
-                    />
+                  <div className="space-y-2 sm:col-span-2">
+                    <div className="space-y-1.5">
+                      <Label>Target Board</Label>
+                      <Select
+                        value={targetBoardId}
+                        onValueChange={setTargetBoardId}
+                        options={existingBoards.map((b) => ({
+                          value: b.id,
+                          label: b.name,
+                        }))}
+                      />
+                    </div>
+                    <label className="flex items-center gap-2 text-xs cursor-pointer select-none text-muted-foreground">
+                      <Checkbox
+                        checked={checkRulesOnAppend}
+                        onChange={(e) => setCheckRulesOnAppend(e.target.checked)}
+                      />
+                      <span>
+                        Check validation &amp; duplicate rules (skip blocked rows)
+                      </span>
+                    </label>
                   </div>
                 )}
               </div>

@@ -10,8 +10,76 @@ import type { ExportBoardBundle } from "./exportEngine";
 import { parseFieldOptions } from "./fields";
 import { enrichRecordDataWithFormulas } from "./formula";
 import { parseRecordData } from "./records";
+import type { AnyRule, ConditionGroup } from "./rules/types";
 
 const META_SHEET_NAME = "_LegeRok_Meta";
+
+function collectGroupFieldKeys(group: ConditionGroup | undefined, out: Set<string>) {
+  if (!group || !Array.isArray(group.conditions)) return;
+  for (const cond of group.conditions) {
+    if (cond && typeof cond.field === "string" && cond.field) {
+      out.add(cond.field);
+    }
+  }
+}
+
+function collectRuleReferencedKeys(rule: AnyRule): Set<string> {
+  const keys = new Set<string>();
+  const cfg = rule.config as unknown as Record<string, unknown>;
+  if (!cfg || typeof cfg !== "object") return keys;
+
+  if (typeof cfg.targetField === "string" && cfg.targetField) {
+    keys.add(cfg.targetField);
+  }
+  collectGroupFieldKeys(cfg.when as ConditionGroup | undefined, keys);
+  collectGroupFieldKeys(cfg.unless as ConditionGroup | undefined, keys);
+  if (Array.isArray(cfg.fields)) {
+    for (const f of cfg.fields) {
+      if (typeof f === "string" && f) keys.add(f);
+    }
+  }
+  if (Array.isArray(cfg.actions)) {
+    for (const a of cfg.actions) {
+      if (a && typeof a === "object" && typeof (a as Record<string, unknown>).field === "string") {
+        keys.add((a as Record<string, unknown>).field as string);
+      }
+    }
+  }
+  return keys;
+}
+
+export function findRoundTripWarnings(
+  matchedMeta: ExportBoardBundle | undefined,
+  columns: DetectedColumn[]
+): { missingColumns: string[]; affectedRules: string[] } {
+  if (!matchedMeta) return { missingColumns: [], affectedRules: [] };
+
+  const presentKeys = new Set(
+    columns
+      .filter((c) => c.include && c.preservedKey)
+      .map((c) => c.preservedKey!)
+  );
+  const missingColumns = matchedMeta.fields
+    .filter((f) => !presentKeys.has(f.key))
+    .map((f) => f.name);
+  const missingKeySet = new Set(
+    matchedMeta.fields
+      .filter((f) => !presentKeys.has(f.key))
+      .map((f) => f.key)
+  );
+
+  const affectedRules: string[] = [];
+  if (missingKeySet.size > 0) {
+    for (const rule of matchedMeta.rules) {
+      const refs = collectRuleReferencedKeys(rule);
+      if (Array.from(refs).some((k) => missingKeySet.has(k))) {
+        affectedRules.push(rule.name);
+      }
+    }
+  }
+
+  return { missingColumns, affectedRules };
+}
 
 export function exportBoard(
   boardName: string,
