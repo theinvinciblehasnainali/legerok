@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Field, FieldType, RecordItem } from "@/types";
 import {
   createField,
@@ -97,12 +97,14 @@ const FUNCTION_GROUPS: {
       { label: "IS_EMPTY()", snippet: "IS_EMPTY({Field})" },
       { label: "COALESCE()", snippet: 'COALESCE({Field}, "Fallback")' },
       { label: "HAS()", snippet: 'HAS({Tags}, "Urgent")' },
+      { label: "COUNT_ITEMS()", snippet: "COUNT_ITEMS({Tags})" },
     ],
   },
   {
     category: "Date",
     items: [
       { label: "AGE()", snippet: "AGE({Date})" },
+      { label: "DAYS_BETWEEN()", snippet: "DAYS_BETWEEN({Start}, TODAY())" },
       { label: "DATE_DIFF()", snippet: 'DATE_DIFF({Start}, TODAY(), "months")' },
       { label: "DATE_ADD()", snippet: 'DATE_ADD({Date}, 1, "months")' },
       { label: "TODAY()", snippet: "TODAY()" },
@@ -110,6 +112,7 @@ const FUNCTION_GROUPS: {
       { label: "YEAR()", snippet: "YEAR({Date})" },
       { label: "MONTH()", snippet: "MONTH({Date})" },
       { label: "DAY()", snippet: "DAY({Date})" },
+      { label: "WEEKDAY()", snippet: "WEEKDAY({Date})" },
     ],
   },
   {
@@ -140,6 +143,9 @@ const FUNCTION_GROUPS: {
       { label: "TRIM()", snippet: "TRIM({Field})" },
       { label: "LEN()", snippet: "LEN({Field})" },
       { label: "CONTAINS()", snippet: 'CONTAINS({Field}, "text")' },
+      { label: "STARTS_WITH()", snippet: 'STARTS_WITH({Field}, "prefix")' },
+      { label: "ENDS_WITH()", snippet: 'ENDS_WITH({Field}, "suffix")' },
+      { label: "TEXT()", snippet: "TEXT({Field})" },
     ],
   },
 ];
@@ -227,6 +233,32 @@ export function FormulaBuilderPanel({
   const [columnName, setColumnName] = useState("");
   const [mode, setMode] = useState<"guided" | "power">("guided");
   const [powerExpr, setPowerExpr] = useState("");
+  const powerInputRef = useRef<HTMLInputElement>(null);
+
+  function insertIntoPowerExpr(snippet: string) {
+    const el = powerInputRef.current;
+    const isFocused = el !== null && document.activeElement === el;
+    const start = isFocused ? (el.selectionStart ?? powerExpr.length) : powerExpr.length;
+    const end = isFocused ? (el.selectionEnd ?? powerExpr.length) : powerExpr.length;
+
+    const before = powerExpr.slice(0, start);
+    const after = powerExpr.slice(end);
+    const needsLeadingSpace =
+      start === end &&
+      before.length > 0 &&
+      !/[\s(,+*/%!=<>|&-]$/.test(before);
+    const inserted = needsLeadingSpace ? ` ${snippet}` : snippet;
+    const nextValue = `${before}${inserted}${after}`;
+    const nextCaret = before.length + inserted.length;
+
+    setPowerExpr(nextValue);
+    requestAnimationFrame(() => {
+      if (powerInputRef.current) {
+        powerInputRef.current.focus();
+        powerInputRef.current.setSelectionRange(nextCaret, nextCaret);
+      }
+    });
+  }
 
   // Guided recipe state
   const [recipe, setRecipe] = useState<RecipeId>("if_then_else");
@@ -905,7 +937,7 @@ export function FormulaBuilderPanel({
                         { value: "replace", label: "Replace text" },
                         { value: "upper", label: "Uppercase" },
                         { value: "lower", label: "Lowercase" },
-                        { value: "trim", label: "Trim spaces" },
+                        { value: "trim", label: "Trim leading & trailing spaces" },
                       ]}
                     />
                   </div>
@@ -1192,6 +1224,7 @@ export function FormulaBuilderPanel({
                 Formula expression
               </Label>
               <Input
+                ref={powerInputRef}
                 id="power-formula-input"
                 value={powerExpr}
                 onChange={(e) => setPowerExpr(e.target.value)}
@@ -1208,11 +1241,8 @@ export function FormulaBuilderPanel({
                 <button
                   key={f.id}
                   type="button"
-                  onClick={() =>
-                    setPowerExpr((prev) =>
-                      prev ? `${prev} {${f.name}}` : `{${f.name}}`
-                    )
-                  }
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => insertIntoPowerExpr(`{${f.name}}`)}
                   className="rounded-md border border-border bg-muted/40 px-2 py-0.5 text-[11px] font-mono hover:border-primary/50 hover:bg-accent transition-colors"
                 >
                   {`{${f.name}}`}
@@ -1237,11 +1267,8 @@ export function FormulaBuilderPanel({
                       <button
                         key={fn.label}
                         type="button"
-                        onClick={() =>
-                          setPowerExpr((prev) =>
-                            prev ? `${prev} ${fn.snippet}` : fn.snippet
-                          )
-                        }
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => insertIntoPowerExpr(fn.snippet)}
                         className="rounded-md border border-border bg-muted/20 px-2 py-0.5 text-[11px] font-mono text-primary hover:border-primary/50 hover:bg-primary/5 transition-colors"
                       >
                         {fn.label}
