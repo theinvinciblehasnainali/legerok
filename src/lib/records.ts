@@ -125,25 +125,41 @@ export async function setRecordsArchived(
   );
 }
 
+const BULK_INSERT_BATCH_SIZE = 100;
+
 export async function bulkCreateRecords(
   boardId: string,
-  rows: RecordData[]
+  rows: RecordData[],
+  onProgress?: (done: number, total: number) => void
 ): Promise<number> {
+  if (rows.length === 0) return 0;
   const db = await getDb();
   const now = new Date().toISOString();
-  let count = 0;
+  let done = 0;
 
-  for (const data of rows) {
-    const id = uuidv4();
+  for (let i = 0; i < rows.length; i += BULK_INSERT_BATCH_SIZE) {
+    const chunk = rows.slice(i, i + BULK_INSERT_BATCH_SIZE);
+    const placeholders: string[] = [];
+    const params: unknown[] = [];
+
+    for (let j = 0; j < chunk.length; j++) {
+      const base = j * 5;
+      placeholders.push(
+        `($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5})`
+      );
+      params.push(uuidv4(), boardId, JSON.stringify(chunk[j]), now, now);
+    }
+
     await db.execute(
       `INSERT INTO records (id, board_id, data, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5)`,
-      [id, boardId, JSON.stringify(data), now, now]
+       VALUES ${placeholders.join(", ")}`,
+      params
     );
-    count++;
+    done += chunk.length;
+    onProgress?.(done, rows.length);
   }
 
-  return count;
+  return done;
 }
 
 export async function restoreRecordSnapshot(
@@ -171,29 +187,43 @@ export async function restoreRecordSnapshot(
 
 export async function bulkRestoreRecords(
   boardId: string,
-  snapshots: Pick<RecordItem, "data" | "archived_at" | "created_at" | "updated_at">[]
+  snapshots: Pick<RecordItem, "data" | "archived_at" | "created_at" | "updated_at">[],
+  onProgress?: (done: number, total: number) => void
 ): Promise<number> {
   if (snapshots.length === 0) return 0;
   const db = await getDb();
   const fallbackNow = new Date().toISOString();
-  let count = 0;
+  let done = 0;
 
-  for (const snap of snapshots) {
-    const id = uuidv4();
-    await db.execute(
-      `INSERT INTO records (id, board_id, data, archived_at, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
-      [
-        id,
+  for (let i = 0; i < snapshots.length; i += BULK_INSERT_BATCH_SIZE) {
+    const chunk = snapshots.slice(i, i + BULK_INSERT_BATCH_SIZE);
+    const placeholders: string[] = [];
+    const params: unknown[] = [];
+
+    for (let j = 0; j < chunk.length; j++) {
+      const snap = chunk[j];
+      const base = j * 6;
+      placeholders.push(
+        `($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5}, $${base + 6})`
+      );
+      params.push(
+        uuidv4(),
         boardId,
         snap.data,
         snap.archived_at ?? null,
         snap.created_at || fallbackNow,
-        snap.updated_at || snap.created_at || fallbackNow,
-      ]
+        snap.updated_at || snap.created_at || fallbackNow
+      );
+    }
+
+    await db.execute(
+      `INSERT INTO records (id, board_id, data, archived_at, created_at, updated_at)
+       VALUES ${placeholders.join(", ")}`,
+      params
     );
-    count++;
+    done += chunk.length;
+    onProgress?.(done, snapshots.length);
   }
 
-  return count;
+  return done;
 }

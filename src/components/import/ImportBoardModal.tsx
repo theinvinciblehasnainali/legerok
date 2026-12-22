@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Board, Field, FieldType, RecordData } from "@/types";
 import { createBoard, getBoards, saveBoardViewState } from "@/lib/boards";
 import { createField, getFields, parseFieldOptions } from "@/lib/fields";
@@ -9,7 +9,11 @@ import {
   createRecord,
   getRecords,
 } from "@/lib/records";
-import { getBoardRules, restoreBoardRule } from "@/lib/rules/db";
+import {
+  extractExcelExternalMetadata,
+  type ExcelExternalMetadata,
+} from "@/lib/excelMetaReader";
+import { createFormatRule, getBoardRules, restoreBoardRule } from "@/lib/rules/db";
 import {
   computeDuplicateViolations,
   computeFormLogic,
@@ -39,10 +43,13 @@ import { Select } from "@/components/ui/select";
 import {
   AlertTriangle,
   FileSpreadsheet,
+  Loader2,
   Sparkles,
   Upload,
   X,
 } from "lucide-react";
+
+const AUTO_SCAN_ROW_LIMIT = 2000;
 
 const IMPORT_TYPES: { value: FieldType; label: string }[] = [
   { value: "text", label: "Text" },
@@ -71,10 +78,21 @@ export function ImportBoardModal({
   onImported,
 }: ImportBoardModalProps) {
   const [fileName, setFileName] = useState("");
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [parsed, setParsed] = useState<ParsedSpreadsheet | null>(null);
   const [boardName, setBoardName] = useState("");
   const [columns, setColumns] = useState<DetectedColumn[]>([]);
   const [restoreMetaRules, setRestoreMetaRules] = useState(true);
+  const [externalMeta, setExternalMeta] =
+    useState<ExcelExternalMetadata | null>(null);
+  const [importExternalCfRules, setImportExternalCfRules] = useState(true);
+  const [scanningExternal, setScanningExternal] = useState(false);
+  const [scanSkippedForSize, setScanSkippedForSize] = useState(false);
+  const [importProgress, setImportProgress] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
+  const scanSeqRef = useRef(0);
 
   const [targetMode, setTargetMode] = useState<"new" | "existing">("new");
   const [existingBoards, setExistingBoards] = useState<Board[]>([]);
@@ -115,13 +133,67 @@ export function ImportBoardModal({
   }, [open, targetMode, targetBoardId]);
 
   function reset() {
+    scanSeqRef.current++;
     setFileName("");
+    setSelectedFile(null);
     setParsed(null);
     setBoardName("");
     setColumns([]);
     setRestoreMetaRules(true);
+    setExternalMeta(null);
+    setImportExternalCfRules(true);
+    setScanningExternal(false);
+    setScanSkippedForSize(false);
+    setImportProgress(null);
     setTargetMode("new");
     setIsDragging(false);
+  }
+
+  function applyExternalDropdowns(
+    cols: DetectedColumn[],
+    ext: ExcelExternalMetadata | null
+  ): DetectedColumn[] {
+    if (!ext || ext.dropdownsByColIndex.size === 0) return cols;
+    return cols.map((col) => {
+      const choices = ext.dropdownsByColIndex.get(col.excelColIndex ?? col.index);
+      if (!choices || choices.length === 0) return col;
+      const lower = choices.map((c) => c.toLowerCase());
+      if (
+        choices.length === 2 &&
+        lower.includes("yes") &&
+        lower.includes("no")
+      ) {
+        return { ...col, fieldType: "checkbox", options: undefined };
+      }
+      return { ...col, fieldType: "single_select", options: { choices } };
+    });
+  }
+
+  function startExternalScan(
+    source: ArrayBuffer | File,
+    name: string,
+    sheetName: string,
+    sheetJsWorkbook?: typeof parsed extends null ? undefined : NonNullable<typeof parsed>["workbook"]
+  ) {
+    const seq = ++scanSeqRef.current;
+    setScanningExternal(true);
+    setScanSkippedForSize(false);
+    void extractExcelExternalMetadata(source, sheetName, name, sheetJsWorkbook)
+      .then((extMeta) => {
+        if (scanSeqRef.current !== seq) return;
+        setExternalMeta(extMeta);
+        setImportExternalCfRules(extMeta.cfRules.length > 0);
+        setColumns((prev) => applyExternalDropdowns(prev, extMeta));
+      })
+      .catch((err) => {
+        if (scanSeqRef.current !== seq) return;
+        console.warn("Could not inspect Excel styling/CF metadata:", err);
+      })
+      .finally(() => {
+        if (scanSeqRef.current === seq) {
+          setScanningExternal(false);
+        }
+      });
   }
 
   async function loadSelectedFile(file: File) {
@@ -134,13 +206,38 @@ export function ImportBoardModal({
       return;
     }
     try {
+      scanSeqRef.current++;
       const result = await parseSpreadsheetFile(file);
       setFileName(file.name);
+      setSelectedFile(file);
       setParsed(result);
       setBoardName(result.suggestedBoardName);
+      setExternalMeta(null);
+      setImportExternalCfRules(false);
+      setScanningExternal(false);
       setColumns(result.columns);
       setRestoreMetaRules(Boolean(result.matchedMeta));
       setTargetMode("new");
+
+      if (
+        result.kind === "spreadsheet" &&
+        !result.matchedMeta &&
+        file.name.toLowerCase().endsWith(".xlsx")
+      ) {
+        if (result.rawRows.length > AUTO_SCAN_ROW_LIMIT) {
+          setScanSkippedForSize(true);
+        } else {
+          setScanSkippedForSize(false);
+          startExternalScan(
+            result.rawBuffer ?? file,
+            file.name,
+            result.selectedSheet,
+            result.workbook
+          );
+        }
+      } else {
+        setScanSkippedForSize(false);
+      }
     } catch (err) {
       notify.error(
         "Failed to read file",
@@ -174,6 +271,7 @@ export function ImportBoardModal({
   function handleSheetChange(nextSheet: string) {
     if (!parsed?.workbook) return;
     try {
+      scanSeqRef.current++;
       const next = parseWorkbookSheet(
         parsed.workbook,
         fileName,
@@ -181,10 +279,30 @@ export function ImportBoardModal({
         parsed.metaBundles,
         0
       );
-      setParsed(next);
+      const nextWithBuf = { ...next, rawBuffer: parsed.rawBuffer };
+      setParsed(nextWithBuf);
       setBoardName(next.suggestedBoardName);
+      setExternalMeta(null);
+      setImportExternalCfRules(false);
+      setScanningExternal(false);
       setColumns(next.columns);
       setRestoreMetaRules(Boolean(next.matchedMeta));
+
+      if (!next.matchedMeta && fileName.toLowerCase().endsWith(".xlsx")) {
+        if (next.rawRows.length > AUTO_SCAN_ROW_LIMIT) {
+          setScanSkippedForSize(true);
+        } else if (parsed.rawBuffer ?? selectedFile) {
+          setScanSkippedForSize(false);
+          startExternalScan(
+            (parsed.rawBuffer ?? selectedFile)!,
+            fileName,
+            next.selectedSheet,
+            next.workbook
+          );
+        }
+      } else {
+        setScanSkippedForSize(false);
+      }
     } catch (err) {
       notify.error(
         "Failed to switch sheet",
@@ -204,7 +322,7 @@ export function ImportBoardModal({
         nextIndex
       );
       setParsed(next);
-      setColumns(next.columns);
+      setColumns(applyExternalDropdowns(next.columns, externalMeta));
       setRestoreMetaRules(Boolean(next.matchedMeta));
     } catch (err) {
       notify.error(
@@ -444,8 +562,11 @@ export function ImportBoardModal({
       });
 
       if (recordsToInsert.length > 0) {
-        await bulkCreateRecords(board.id, recordsToInsert);
+        await bulkCreateRecords(board.id, recordsToInsert, (done, total) => {
+          if (total > 100) setImportProgress({ done, total });
+        });
       }
+      setImportProgress(null);
 
       let restoredRulesCount = 0;
       if (parsed.matchedMeta && restoreMetaRules) {
@@ -455,6 +576,37 @@ export function ImportBoardModal({
         }
         if (parsed.matchedMeta.viewState) {
           await saveBoardViewState(board.id, parsed.matchedMeta.viewState);
+        }
+      } else if (
+        !parsed.matchedMeta &&
+        externalMeta &&
+        importExternalCfRules &&
+        externalMeta.cfRules.length > 0
+      ) {
+        const fieldByColIndex = new Map(
+          createdFields.map(({ col, field }) => [
+            col.excelColIndex ?? col.index,
+            field,
+          ])
+        );
+        for (const draft of externalMeta.cfRules) {
+          const targetField = fieldByColIndex.get(draft.colIndex);
+          if (!targetField) continue;
+          const mappedConditions = draft.config.when.conditions.map((c) => ({
+            ...c,
+            field: targetField.key,
+          }));
+          await createFormatRule(board.id, {
+            name: draft.name,
+            enabled: true,
+            config: {
+              ...draft.config,
+              targetField:
+                draft.config.scope === "cell" ? targetField.key : null,
+              when: { ...draft.config.when, conditions: mappedConditions },
+            },
+          });
+          restoredRulesCount++;
         }
       }
 
@@ -620,6 +772,89 @@ export function ImportBoardModal({
                   )}
                 </div>
               )}
+
+              {!parsed.matchedMeta && scanningExternal && (
+                <div className="rounded-xl border border-border bg-muted/20 px-3.5 py-2.5 flex items-center gap-2 text-xs text-muted-foreground">
+                  <Loader2 className="size-3.5 animate-spin shrink-0 text-primary" />
+                  <span>Scanning Excel dropdowns &amp; formatting rules...</span>
+                </div>
+              )}
+
+              {!parsed.matchedMeta &&
+                !scanningExternal &&
+                scanSkippedForSize &&
+                !externalMeta && (
+                  <div className="rounded-xl border border-border bg-muted/20 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="text-muted-foreground">
+                      Large sheet ({parsed.rawRows.length.toLocaleString()} rows) — formatting &amp; dropdown scan was skipped to keep things fast.
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      onClick={() => {
+                        const source = parsed.rawBuffer ?? selectedFile;
+                        if (source) {
+                          startExternalScan(
+                            source,
+                            fileName,
+                            parsed.selectedSheet,
+                            parsed.workbook
+                          );
+                        }
+                      }}
+                    >
+                      Scan Formatting
+                    </Button>
+                  </div>
+                )}
+
+              {!parsed.matchedMeta &&
+                !scanningExternal &&
+                externalMeta &&
+                (externalMeta.cfRules.length > 0 ||
+                  externalMeta.skippedCfCount > 0 ||
+                  externalMeta.dropdownsByColIndex.size > 0) && (
+                  <div className="rounded-xl border border-border bg-muted/25 p-3 space-y-2 text-xs">
+                    {externalMeta.dropdownsByColIndex.size > 0 && (
+                      <p className="text-foreground">
+                        Detected{" "}
+                        <span className="font-medium">
+                          {externalMeta.dropdownsByColIndex.size}
+                        </span>{" "}
+                        Excel dropdown{" "}
+                        {externalMeta.dropdownsByColIndex.size === 1
+                          ? "column"
+                          : "columns"}{" "}
+                        (pre-configured as Single Select / Checkbox).
+                      </p>
+                    )}
+                    {targetMode === "new" && externalMeta.cfRules.length > 0 && (
+                      <label className="flex items-center gap-2 cursor-pointer select-none text-foreground">
+                        <Checkbox
+                          checked={importExternalCfRules}
+                          onChange={(e) =>
+                            setImportExternalCfRules(e.target.checked)
+                          }
+                        />
+                        <span>
+                          Import {externalMeta.cfRules.length} conditional
+                          formatting{" "}
+                          {externalMeta.cfRules.length === 1 ? "rule" : "rules"}{" "}
+                          (nearest LegeRok color)
+                        </span>
+                      </label>
+                    )}
+                    {externalMeta.skippedCfCount > 0 && (
+                      <p className="text-muted-foreground">
+                        {externalMeta.skippedCfCount} unsupported Excel
+                        conditional formatting{" "}
+                        {externalMeta.skippedCfCount === 1 ? "rule" : "rules"}{" "}
+                        (complex formula or style) will be skipped.
+                      </p>
+                    )}
+                  </div>
+                )}
 
               {roundTripWarnings.missingColumns.length > 0 && (
                 <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 flex items-start gap-2.5 text-xs text-amber-800 dark:text-amber-300">
@@ -848,7 +1083,9 @@ export function ImportBoardModal({
               }
             >
               {importing
-                ? "Importing..."
+                ? importProgress
+                  ? `Importing ${importProgress.done.toLocaleString()} / ${importProgress.total.toLocaleString()}...`
+                  : "Importing..."
                 : parsed.kind === "json"
                   ? "Restore Backup"
                   : targetMode === "existing"

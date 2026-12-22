@@ -156,6 +156,7 @@ export function exportBoardsWorkbook(
 
 export interface DetectedColumn {
   index: number;
+  excelColIndex?: number;
   header: string;
   include: boolean;
   fieldName: string;
@@ -176,6 +177,7 @@ export interface ParsedSpreadsheet {
   headerRowLabels: string[];
   columns: DetectedColumn[];
   rawRows: unknown[][];
+  rawBuffer?: ArrayBuffer;
   workbook?: XLSX.WorkBook;
   metaBundles?: ExportBoardBundle[];
   matchedMeta?: ExportBoardBundle;
@@ -451,45 +453,59 @@ export function parseWorkbookSheet(
     return truncated ? `Row ${idx + 1}: ${truncated}` : `Row ${idx + 1}`;
   });
 
-  const columns: DetectedColumn[] = headerRow.map((cell, index) => {
-    const header = String(cell ?? "").trim() || `Column ${index + 1}`;
-    const firstNonEmpty = dataRows
-      .map((r) => r[index])
-      .find((v) => v !== undefined && v !== null && String(v).trim() !== "");
-    const sampleValue =
-      firstNonEmpty !== undefined ? String(firstNonEmpty).trim() : undefined;
+  const columns: DetectedColumn[] = headerRow.reduce<DetectedColumn[]>(
+    (acc, cell, index) => {
+      const rawHeader = String(cell ?? "").trim();
+      const firstNonEmpty = dataRows
+        .map((r) => r[index])
+        .find((v) => v !== undefined && v !== null && String(v).trim() !== "");
 
-    const metaField = matchedMeta?.fields.find(
-      (f) => f.name.toLowerCase() === header.toLowerCase()
-    );
+      // Skip completely empty columns (blank header and no data in any row)
+      if (!rawHeader && firstNonEmpty === undefined) {
+        return acc;
+      }
 
-    if (metaField) {
-      return {
+      const header = rawHeader || `Column ${index + 1}`;
+      const sampleValue =
+        firstNonEmpty !== undefined ? String(firstNonEmpty).trim() : undefined;
+
+      const metaField = matchedMeta?.fields.find(
+        (f) => f.name.toLowerCase() === header.toLowerCase()
+      );
+
+      if (metaField) {
+        acc.push({
+          index,
+          excelColIndex: (decodedRange?.s.c ?? 0) + index,
+          header,
+          include: true,
+          fieldName: metaField.name,
+          fieldType: metaField.type,
+          options: parseFieldOptions(metaField.options),
+          required: metaField.required === 1,
+          preservedKey: metaField.key,
+          sampleValue,
+        });
+        return acc;
+      }
+
+      const sampleValues = dataRows.slice(0, 50).map((r) => r[index]);
+      const detected = detectColumnType(sampleValues);
+
+      acc.push({
         index,
+        excelColIndex: (decodedRange?.s.c ?? 0) + index,
         header,
         include: true,
-        fieldName: metaField.name,
-        fieldType: metaField.type,
-        options: parseFieldOptions(metaField.options),
-        required: metaField.required === 1,
-        preservedKey: metaField.key,
+        fieldName: header,
+        fieldType: detected.type,
+        options: detected.options,
         sampleValue,
-      };
-    }
-
-    const sampleValues = dataRows.slice(0, 50).map((r) => r[index]);
-    const detected = detectColumnType(sampleValues);
-
-    return {
-      index,
-      header,
-      include: true,
-      fieldName: header,
-      fieldType: detected.type,
-      options: detected.options,
-      sampleValue,
-    };
-  });
+      });
+      return acc;
+    },
+    []
+  );
 
   const baseName =
     matchedMeta?.board.name ||
@@ -550,7 +566,8 @@ export async function parseSpreadsheetFile(
     cellNF: true,
   });
   const metaBundles = extractMetaBundles(workbook);
-  return parseWorkbookSheet(workbook, file.name, undefined, metaBundles);
+  const parsed = parseWorkbookSheet(workbook, file.name, undefined, metaBundles);
+  return { ...parsed, rawBuffer: buffer };
 }
 
 export function coerceCellValue(
