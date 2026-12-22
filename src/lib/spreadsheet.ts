@@ -96,6 +96,7 @@ export interface DetectedColumn {
   required?: boolean;
   preservedKey?: string;
   targetFieldId?: string;
+  sampleValue?: string;
 }
 
 export interface ParsedSpreadsheet {
@@ -109,6 +110,97 @@ export interface ParsedSpreadsheet {
   metaBundles?: ExportBoardBundle[];
   matchedMeta?: ExportBoardBundle;
   jsonBundles?: ExportBoardBundle[];
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+function parseFormattedNumber(raw: string): number | null {
+  let s = raw.trim();
+  if (!s) return null;
+
+  let negative = false;
+  if (s.startsWith("(") && s.endsWith(")")) {
+    negative = true;
+    s = s.slice(1, -1).trim();
+  }
+
+  // Strip common currency symbols, percent sign, and whitespace/commas
+  s = s.replace(/^(Rs\.?|PKR|USD|EUR|GBP|INR|[$€£¥₹])\s*/i, "");
+  s = s.replace(/\s*%$/, "");
+  s = s.replace(/,/g, "").trim();
+
+  if (!/^-?\d+(\.\d+)?$/.test(s)) return null;
+  const n = Number(s);
+  if (Number.isNaN(n) || !Number.isFinite(n)) return null;
+  return negative ? -n : n;
+}
+
+function parseFlexibleDate(
+  raw: string
+): { iso: string; kind: "date" | "datetime" } | null {
+  const s = raw.trim();
+  if (!s) return null;
+
+  // ISO date: YYYY-MM-DD
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    return { iso: s, kind: "date" };
+  }
+
+  // ISO datetime: YYYY-MM-DDTHH:mm... or YYYY-MM-DD HH:mm...
+  if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(s)) {
+    return { iso: s.replace(" ", "T").slice(0, 16), kind: "datetime" };
+  }
+
+  // Slash dates: M/D/YYYY or D/M/YYYY
+  const slash = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);
+  if (slash) {
+    const a = Number(slash[1]);
+    const b = Number(slash[2]);
+    const y = Number(slash[3]);
+    let month = a;
+    let day = b;
+    if (a > 12 && b <= 12) {
+      day = a;
+      month = b;
+    }
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return { iso: `${y}-${pad2(month)}-${pad2(day)}`, kind: "date" };
+    }
+  }
+
+  // Named month dates: "Dec 12, 2026" or "12 Dec 2026" or "December 12 2026"
+  const monthNames =
+    "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
+  const namedA = new RegExp(`^${monthNames}\\s+\\d{1,2},?\\s+\\d{4}$`, "i");
+  const namedB = new RegExp(`^\\d{1,2}\\s+${monthNames},?\\s+\\d{4}$`, "i");
+  if (namedA.test(s) || namedB.test(s)) {
+    const d = new Date(s);
+    if (!Number.isNaN(d.getTime())) {
+      return {
+        iso: `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`,
+        kind: "date",
+      };
+    }
+  }
+
+  return null;
+}
+
+function excelSerialToIso(
+  serial: number
+): { iso: string; kind: "date" | "datetime" } | null {
+  const parsed = XLSX.SSF.parse_date_code(serial);
+  if (!parsed || !parsed.y || !parsed.m || !parsed.d) return null;
+  const datePart = `${parsed.y}-${pad2(parsed.m)}-${pad2(parsed.d)}`;
+  if (parsed.H || parsed.M || parsed.S) {
+    return {
+      iso: `${datePart}T${pad2(parsed.H)}:${pad2(parsed.M)}`,
+      kind: "datetime",
+    };
+  }
+  return { iso: datePart, kind: "date" };
 }
 
 function detectColumnType(values: unknown[]): {
@@ -132,18 +224,14 @@ function detectColumnType(values: unknown[]): {
     return { type: "checkbox" };
   }
 
-  if (nonEmpty.every((v) => !Number.isNaN(Number(v)))) {
+  const parsedDates = nonEmpty.map((v) => parseFlexibleDate(v));
+  if (parsedDates.every((d) => d !== null)) {
+    const hasTime = parsedDates.some((d) => d!.kind === "datetime");
+    return { type: hasTime ? "datetime" : "date" };
+  }
+
+  if (nonEmpty.every((v) => parseFormattedNumber(v) !== null)) {
     return { type: "number" };
-  }
-
-  const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
-  if (nonEmpty.every((v) => dateRegex.test(v))) {
-    return { type: "date" };
-  }
-
-  const dateTimeRegex = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/;
-  if (nonEmpty.every((v) => dateTimeRegex.test(v))) {
-    return { type: "datetime" };
   }
 
   const unique = Array.from(new Set(nonEmpty));
@@ -233,6 +321,33 @@ export function parseWorkbookSheet(
   );
 
   const sheet = workbook.Sheets[selectedSheet];
+  const ref = sheet["!ref"];
+  const decodedRange = ref ? XLSX.utils.decode_range(ref) : null;
+
+  // Convert native Excel date cells (numeric serials with date numFmt) to ISO strings
+  if (decodedRange) {
+    for (let R = decodedRange.s.r; R <= decodedRange.e.r; R++) {
+      for (let C = decodedRange.s.c; C <= decodedRange.e.c; C++) {
+        const addr = XLSX.utils.encode_cell({ r: R, c: C });
+        const cell = sheet[addr] as XLSX.CellObject | undefined;
+        if (!cell) continue;
+        if (
+          cell.t === "n" &&
+          typeof cell.v === "number" &&
+          cell.z &&
+          XLSX.SSF.is_date(String(cell.z))
+        ) {
+          const converted = excelSerialToIso(cell.v);
+          if (converted) {
+            cell.t = "s";
+            cell.v = converted.iso;
+            cell.w = converted.iso;
+          }
+        }
+      }
+    }
+  }
+
   const matrix = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
     header: 1,
     defval: "",
@@ -254,6 +369,12 @@ export function parseWorkbookSheet(
 
   const columns: DetectedColumn[] = headerRow.map((cell, index) => {
     const header = String(cell ?? "").trim() || `Column ${index + 1}`;
+    const firstNonEmpty = dataRows
+      .map((r) => r[index])
+      .find((v) => v !== undefined && v !== null && String(v).trim() !== "");
+    const sampleValue =
+      firstNonEmpty !== undefined ? String(firstNonEmpty).trim() : undefined;
+
     const metaField = matchedMeta?.fields.find(
       (f) => f.name.toLowerCase() === header.toLowerCase()
     );
@@ -268,6 +389,7 @@ export function parseWorkbookSheet(
         options: parseFieldOptions(metaField.options),
         required: metaField.required === 1,
         preservedKey: metaField.key,
+        sampleValue,
       };
     }
 
@@ -281,6 +403,7 @@ export function parseWorkbookSheet(
       fieldName: header,
       fieldType: detected.type,
       options: detected.options,
+      sampleValue,
     };
   });
 
@@ -333,7 +456,11 @@ export async function parseSpreadsheetFile(
   }
 
   const buffer = await file.arrayBuffer();
-  const workbook = XLSX.read(buffer, { type: "array", cellDates: false });
+  const workbook = XLSX.read(buffer, {
+    type: "array",
+    cellDates: false,
+    cellNF: true,
+  });
   const metaBundles = extractMetaBundles(workbook);
   return parseWorkbookSheet(workbook, file.name, undefined, metaBundles);
 }
@@ -354,11 +481,30 @@ export function coerceCellValue(
 
   switch (type) {
     case "number": {
-      const n = Number(str);
-      if (Number.isNaN(n)) return null;
+      const n =
+        typeof raw === "number"
+          ? raw
+          : parseFormattedNumber(str);
+      if (n === null || Number.isNaN(n)) return null;
       return options?.decimals !== undefined
         ? Number(n.toFixed(options.decimals))
         : n;
+    }
+    case "date": {
+      if (typeof raw === "number" && raw > 1000 && raw < 100000) {
+        const converted = excelSerialToIso(raw);
+        if (converted) return converted.iso.slice(0, 10);
+      }
+      const parsed = parseFlexibleDate(str);
+      return parsed ? parsed.iso.slice(0, 10) : str;
+    }
+    case "datetime": {
+      if (typeof raw === "number" && raw > 1000 && raw < 100000) {
+        const converted = excelSerialToIso(raw);
+        if (converted) return converted.iso;
+      }
+      const parsed = parseFlexibleDate(str);
+      return parsed ? parsed.iso : str;
     }
     case "checkbox":
       return ["true", "yes", "1"].includes(str.toLowerCase());

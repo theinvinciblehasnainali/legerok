@@ -624,13 +624,7 @@ export function ImportBoardModal({
 
                 <div className="border rounded-xl divide-y max-h-72 overflow-y-auto">
                   {columns.map((col, idx) => {
-                    const sampleVal = parsed.rawRows[0]?.[col.index];
-                    const sampleStr =
-                      sampleVal !== undefined &&
-                      sampleVal !== null &&
-                      String(sampleVal).trim() !== ""
-                        ? String(sampleVal).trim()
-                        : "";
+                    const sampleStr = col.sampleValue ?? "";
                     return (
                       <div
                         key={col.index}
