@@ -3,7 +3,7 @@ import type { Board, Field, FieldType, RecordData } from "@/types";
 import { createBoard, getBoards, saveBoardViewState } from "@/lib/boards";
 import { createField, getFields, parseFieldOptions } from "@/lib/fields";
 import { notify } from "@/lib/notifications";
-import { bulkCreateRecords } from "@/lib/records";
+import { bulkCreateRecords, bulkRestoreRecords } from "@/lib/records";
 import { restoreBoardRule } from "@/lib/rules/db";
 import {
   coerceCellValue,
@@ -165,7 +165,8 @@ export function ImportBoardModal({
         parsed.workbook,
         fileName,
         nextSheet,
-        parsed.metaBundles
+        parsed.metaBundles,
+        0
       );
       setParsed(next);
       setBoardName(next.suggestedBoardName);
@@ -174,6 +175,27 @@ export function ImportBoardModal({
     } catch (err) {
       notify.error(
         "Failed to switch sheet",
+        err instanceof Error ? err.message : String(err)
+      );
+    }
+  }
+
+  function handleHeaderRowChange(nextIndex: number) {
+    if (!parsed?.workbook) return;
+    try {
+      const next = parseWorkbookSheet(
+        parsed.workbook,
+        fileName,
+        parsed.selectedSheet,
+        parsed.metaBundles,
+        nextIndex
+      );
+      setParsed(next);
+      setColumns(next.columns);
+      setRestoreMetaRules(Boolean(next.matchedMeta));
+    } catch (err) {
+      notify.error(
+        "Failed to update header row",
         err instanceof Error ? err.message : String(err)
       );
     }
@@ -215,16 +237,9 @@ export function ImportBoardModal({
           });
         }
 
-        const rows: RecordData[] = bundle.records.map((rec) => {
-          try {
-            return JSON.parse(rec.data) as RecordData;
-          } catch {
-            return {};
-          }
-        });
-        if (rows.length > 0) {
-          await bulkCreateRecords(board.id, rows);
-          totalRecords += rows.length;
+        if (bundle.records.length > 0) {
+          await bulkRestoreRecords(board.id, bundle.records);
+          totalRecords += bundle.records.length;
         }
 
         for (const rule of bundle.rules) {
@@ -566,6 +581,23 @@ export function ImportBoardModal({
                         label: s,
                       }))}
                     />
+                  </div>
+                )}
+
+                {parsed.headerRowLabels.length > 1 && (
+                  <div className="space-y-1.5 sm:col-span-2">
+                    <Label>Header row</Label>
+                    <Select
+                      value={String(parsed.headerRowIndex)}
+                      onValueChange={(v) => handleHeaderRowChange(Number(v))}
+                      options={parsed.headerRowLabels.map((label, idx) => ({
+                        value: String(idx),
+                        label,
+                      }))}
+                    />
+                    <p className="text-[11px] text-muted-foreground">
+                      Choose the row containing your column names (rows above it are skipped).
+                    </p>
                   </div>
                 )}
 

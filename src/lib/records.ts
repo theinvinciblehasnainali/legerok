@@ -168,3 +168,32 @@ export async function restoreRecordSnapshot(
   );
   return rows[0];
 }
+
+export async function bulkRestoreRecords(
+  boardId: string,
+  snapshots: Pick<RecordItem, "data" | "archived_at" | "created_at" | "updated_at">[]
+): Promise<number> {
+  if (snapshots.length === 0) return 0;
+  const db = await getDb();
+  const fallbackNow = new Date().toISOString();
+  let count = 0;
+
+  for (const snap of snapshots) {
+    const id = uuidv4();
+    await db.execute(
+      `INSERT INTO records (id, board_id, data, archived_at, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [
+        id,
+        boardId,
+        snap.data,
+        snap.archived_at ?? null,
+        snap.created_at || fallbackNow,
+        snap.updated_at || snap.created_at || fallbackNow,
+      ]
+    );
+    count++;
+  }
+
+  return count;
+}

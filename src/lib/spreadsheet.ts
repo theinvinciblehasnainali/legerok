@@ -104,6 +104,8 @@ export interface ParsedSpreadsheet {
   suggestedBoardName: string;
   sheetNames: string[];
   selectedSheet: string;
+  headerRowIndex: number;
+  headerRowLabels: string[];
   columns: DetectedColumn[];
   rawRows: unknown[][];
   workbook?: XLSX.WorkBook;
@@ -300,7 +302,8 @@ export function parseWorkbookSheet(
   workbook: XLSX.WorkBook,
   fileName: string,
   requestedSheet?: string,
-  metaBundles?: ExportBoardBundle[]
+  metaBundles?: ExportBoardBundle[],
+  headerRowIndex = 0
 ): ParsedSpreadsheet {
   const dataSheetNames = workbook.SheetNames.filter(
     (n) => n !== META_SHEET_NAME
@@ -364,8 +367,21 @@ export function parseWorkbookSheet(
     throw new Error(`Sheet "${selectedSheet}" is empty.`);
   }
 
-  const headerRow = nonEmptyRows[0];
-  const dataRows = nonEmptyRows.slice(1);
+  const safeHeaderIndex = Math.max(
+    0,
+    Math.min(headerRowIndex, nonEmptyRows.length - 1)
+  );
+  const headerRow = nonEmptyRows[safeHeaderIndex];
+  const dataRows = nonEmptyRows.slice(safeHeaderIndex + 1);
+  const headerRowLabels = nonEmptyRows.slice(0, 10).map((row, idx) => {
+    const preview = row
+      .map((cell) => String(cell ?? "").trim())
+      .filter(Boolean)
+      .slice(0, 3)
+      .join(", ");
+    const truncated = preview.length > 48 ? `${preview.slice(0, 48)}…` : preview;
+    return truncated ? `Row ${idx + 1}: ${truncated}` : `Row ${idx + 1}`;
+  });
 
   const columns: DetectedColumn[] = headerRow.map((cell, index) => {
     const header = String(cell ?? "").trim() || `Column ${index + 1}`;
@@ -418,6 +434,8 @@ export function parseWorkbookSheet(
     suggestedBoardName: baseName,
     sheetNames: dataSheetNames,
     selectedSheet,
+    headerRowIndex: safeHeaderIndex,
+    headerRowLabels,
     columns,
     rawRows: dataRows,
     workbook,
@@ -449,6 +467,8 @@ export async function parseSpreadsheetFile(
       suggestedBoardName: first.board.name,
       sheetNames: [],
       selectedSheet: "",
+      headerRowIndex: 0,
+      headerRowLabels: [],
       columns: [],
       rawRows: [],
       jsonBundles: parsed.boards,
