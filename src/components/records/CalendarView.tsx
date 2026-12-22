@@ -5,8 +5,10 @@ import { REMINDER_COLORS } from "@/lib/rules/reminders";
 import type { ReminderRule } from "@/lib/rules/types";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
-import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Search, X } from "lucide-react";
 
 interface CalendarViewProps {
   fields: Field[];
@@ -37,6 +39,34 @@ function getRecordLabel(
   return Array.isArray(val) ? val.join(", ") : String(val);
 }
 
+function formatDateKeyLabel(dateKey: string): string {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  if (!y || !m || !d) return dateKey;
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, {
+    weekday: "short",
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+function getRecordSubLabel(
+  fields: Field[],
+  data: RecordData,
+  dateKey: string
+): string | null {
+  const primary =
+    fields.find((f) => f.key !== dateKey && data[f.key]) ??
+    fields.find((f) => f.key !== dateKey);
+  const secondary = fields.find(
+    (f) => f.key !== dateKey && f.key !== primary?.key && data[f.key]
+  );
+  if (!secondary) return null;
+  const val = data[secondary.key];
+  if (val === undefined || val === null || val === "") return null;
+  return Array.isArray(val) ? val.join(", ") : String(val);
+}
+
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 export function CalendarView({
@@ -59,6 +89,18 @@ export function CalendarView({
     const now = new Date();
     return new Date(now.getFullYear(), now.getMonth(), 1);
   });
+  const [selectedDateKey, setSelectedDateKey] = useState<string | null>(null);
+  const [daySearch, setDaySearch] = useState("");
+
+  function openDayModal(dateKey: string) {
+    setDaySearch("");
+    setSelectedDateKey(dateKey);
+  }
+
+  function closeDayModal() {
+    setSelectedDateKey(null);
+    setDaySearch("");
+  }
 
   const { byDate, undatedCount } = useMemo(() => {
     const map = new Map<string, RecordItem[]>();
@@ -105,6 +147,21 @@ export function CalendarView({
     month: "long",
     year: "numeric",
   });
+  const selectedDayRecords = selectedDateKey
+    ? byDate.get(selectedDateKey) ?? []
+    : [];
+  const filteredDayRecords = useMemo(() => {
+    const q = daySearch.trim().toLowerCase();
+    if (!q) return selectedDayRecords;
+    return selectedDayRecords.filter((rec) => {
+      const data = parseRecordData(rec.data);
+      return Object.values(data).some((val) => {
+        if (val === undefined || val === null) return false;
+        const str = Array.isArray(val) ? val.join(" ") : String(val);
+        return str.toLowerCase().includes(q);
+      });
+    });
+  }, [selectedDayRecords, daySearch]);
 
   return (
     <div className="space-y-4">
@@ -195,15 +252,30 @@ export function CalendarView({
               >
                 {inMonth && (
                   <div className="flex items-center justify-between">
-                    <span
-                      className={`text-xs font-medium inline-flex items-center justify-center ${
-                        isToday
-                          ? "size-6 rounded-full bg-primary text-primary-foreground font-semibold"
-                          : "text-muted-foreground"
-                      }`}
-                    >
-                      {dayNum}
-                    </span>
+                    {dayRecords.length > 0 && dateKey ? (
+                      <button
+                        type="button"
+                        onClick={() => openDayModal(dateKey)}
+                        title={`View all ${dayRecords.length} record${dayRecords.length === 1 ? "" : "s"}`}
+                        className={`text-xs font-medium inline-flex items-center justify-center rounded-full cursor-pointer transition-colors ${
+                          isToday
+                            ? "size-6 bg-primary text-primary-foreground font-semibold hover:bg-primary/90"
+                            : "px-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                        }`}
+                      >
+                        {dayNum}
+                      </button>
+                    ) : (
+                      <span
+                        className={`text-xs font-medium inline-flex items-center justify-center ${
+                          isToday
+                            ? "size-6 rounded-full bg-primary text-primary-foreground font-semibold"
+                            : "text-muted-foreground"
+                        }`}
+                      >
+                        {dayNum}
+                      </span>
+                    )}
                   </div>
                 )}
 
@@ -230,10 +302,14 @@ export function CalendarView({
                       </button>
                     );
                   })}
-                  {dayRecords.length > 3 && (
-                    <p className="text-[11px] text-muted-foreground px-1">
+                  {dayRecords.length > 3 && dateKey && (
+                    <button
+                      type="button"
+                      onClick={() => openDayModal(dateKey)}
+                      className="w-full text-left text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-accent/40 rounded-md px-1.5 py-0.5 transition-colors cursor-pointer"
+                    >
                       +{dayRecords.length - 3} more
-                    </p>
+                    </button>
                   )}
                 </div>
               </div>
@@ -241,6 +317,100 @@ export function CalendarView({
           })}
         </div>
       </div>
+
+      <Modal
+        open={selectedDateKey !== null}
+        onClose={closeDayModal}
+      >
+        <div className="w-full max-w-md rounded-2xl border border-border bg-card shadow-2xl overflow-hidden flex flex-col max-h-[75vh]">
+          <div className="flex items-start justify-between gap-3 border-b border-border px-5 py-4">
+            <div className="min-w-0">
+              <h3 className="text-base font-semibold truncate">
+                {selectedDateKey ? formatDateKeyLabel(selectedDateKey) : ""}
+              </h3>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                {daySearch.trim()
+                  ? `${filteredDayRecords.length} of ${selectedDayRecords.length} record${selectedDayRecords.length === 1 ? "" : "s"}`
+                  : `${selectedDayRecords.length} record${selectedDayRecords.length === 1 ? "" : "s"}`}
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              onClick={closeDayModal}
+              tooltip="Close"
+            >
+              <X className="size-4" />
+            </Button>
+          </div>
+
+          <div className="px-3 pt-3 pb-1">
+            <div className="relative">
+              <Search className="size-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Input
+                value={daySearch}
+                onChange={(e) => setDaySearch(e.target.value)}
+                placeholder="Search records..."
+                disableHistory
+                className="pl-8 pr-8 h-9 text-sm"
+              />
+              {daySearch && (
+                <button
+                  type="button"
+                  onClick={() => setDaySearch("")}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                  aria-label="Clear search"
+                >
+                  <X className="size-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="overflow-y-auto p-3 space-y-1.5">
+            {filteredDayRecords.length === 0 ? (
+              <p className="py-8 text-center text-sm text-muted-foreground">
+                No matching records.
+              </p>
+            ) : (
+              filteredDayRecords.map((rec) => {
+                const data = parseRecordData(rec.data);
+                const label = getRecordLabel(fields, data, activeField.key);
+                const subLabel = getRecordSubLabel(fields, data, activeField.key);
+                const active = reminders.get(rec.id) ?? [];
+                const dotColor =
+                  active.length > 0
+                    ? REMINDER_COLORS[active[0].config.color].dot
+                    : "bg-primary";
+                return (
+                  <button
+                    key={rec.id}
+                    type="button"
+                    onClick={() => {
+                      closeDayModal();
+                      onEdit(rec);
+                    }}
+                    className="w-full flex items-center gap-2.5 rounded-lg border border-border/70 bg-background/80 px-3 py-2 text-left hover:border-primary/50 hover:bg-accent/40 transition-colors cursor-pointer"
+                  >
+                    <span
+                      className={`size-2 rounded-full shrink-0 ${dotColor}`}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium truncate">{label}</p>
+                      {subLabel && (
+                        <p className="text-xs text-muted-foreground truncate">
+                          {subLabel}
+                        </p>
+                      )}
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }
