@@ -159,7 +159,7 @@ export function Select<T extends string = string>({
               ref={listRef}
               onScroll={updateScrollIndicators}
               style={{ maxHeight: menuStyle.maxHeight }}
-              className="overflow-y-auto overflow-x-hidden p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              className="overflow-y-auto overflow-x-hidden p-1 thin-scrollbar"
             >
               {options.length === 0 ? (
                 <div className="px-3 py-2 text-xs text-muted-foreground">

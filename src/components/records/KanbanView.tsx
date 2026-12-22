@@ -379,7 +379,7 @@ export function KanbanView({
               });
             }
           }}
-          className="sticky bottom-0 z-20 overflow-x-auto bg-background/90 backdrop-blur-xs py-1"
+          className="sticky bottom-0 z-20 -mb-6 md:-mb-8 overflow-x-auto bg-background/90 backdrop-blur-xs py-1"
         >
           <div style={{ width: scrollDims.scrollWidth, height: 1 }} />
         </div>
