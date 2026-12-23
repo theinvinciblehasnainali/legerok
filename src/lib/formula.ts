@@ -291,6 +291,69 @@ function resolveField(fields: Field[], ref: string): Field | undefined {
   return fields.find((f) => f.name.toLowerCase() === lower);
 }
 
+/**
+ * Rewrites `{...}` field references outside quoted string literals.
+ * Leaves unclosed braces or unknown refs untouched so validation can report them.
+ */
+function rewriteFormulaFieldRefs(
+  expr: string,
+  mapRef: (ref: string) => string
+): string {
+  let out = "";
+  let i = 0;
+
+  while (i < expr.length) {
+    const ch = expr[i];
+
+    // Preserve quoted string literals verbatim (including escaped chars).
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      out += expr[i++];
+      while (i < expr.length) {
+        if (expr[i] === "\\" && i + 1 < expr.length) {
+          out += expr[i] + expr[i + 1];
+          i += 2;
+          continue;
+        }
+        out += expr[i];
+        if (expr[i++] === quote) break;
+      }
+      continue;
+    }
+
+    // Rewrite `{ref}` token if closed.
+    if (ch === "{") {
+      const end = expr.indexOf("}", i + 1);
+      if (end !== -1) {
+        const rawRef = expr.slice(i + 1, end).trim();
+        out += `{${rawRef ? mapRef(rawRef) : expr.slice(i + 1, end)}}`;
+        i = end + 1;
+        continue;
+      }
+    }
+
+    out += expr[i++];
+  }
+
+  return out;
+}
+
+/** Convert `{Field Name}` / `{field_key}` references to canonical immutable `{field_key}` for storage. */
+export function canonicalizeFormulaToKeys(expr: string, fields: Field[]): string {
+  return rewriteFormulaFieldRefs(expr, (ref) => {
+    const resolved = resolveField(fields, ref);
+    return resolved ? resolved.key : ref;
+  });
+}
+
+/** Convert `{field_key}` (or legacy `{Field Name}`) references to current display `{Field Name}` for editing. */
+export function formatFormulaForDisplay(expr: string, fields: Field[]): string {
+  return rewriteFormulaFieldRefs(expr, (ref) => {
+    const resolved = resolveField(fields, ref);
+    return resolved ? resolved.name : ref;
+  });
+}
+
 function isEmptyVal(v: FieldValue): boolean {
   if (v === null || v === undefined || v === "") return true;
   if (Array.isArray(v)) return v.length === 0;

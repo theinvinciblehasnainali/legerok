@@ -7,7 +7,9 @@ import {
   updateField,
 } from "@/lib/fields";
 import {
+  canonicalizeFormulaToKeys,
   evaluateFormula,
+  formatFormulaForDisplay,
   getFormulaExpression,
   hasFormula,
   validateFormula,
@@ -25,8 +27,10 @@ import {
   Code2,
   FunctionSquare,
   Plus,
+  Redo2,
   Sparkles,
   Trash2,
+  Undo2,
   Unlink,
   X,
 } from "lucide-react";
@@ -233,7 +237,86 @@ export function FormulaBuilderPanel({
   const [columnName, setColumnName] = useState("");
   const [mode, setMode] = useState<"guided" | "power">("guided");
   const [powerExpr, setPowerExpr] = useState("");
+  const [powerUndoStack, setPowerUndoStack] = useState<
+    { value: string; caret: number }[]
+  >([]);
+  const [powerRedoStack, setPowerRedoStack] = useState<
+    { value: string; caret: number }[]
+  >([]);
+  const lastPowerEditAtRef = useRef<number>(0);
   const powerInputRef = useRef<HTMLInputElement>(null);
+
+  function resetPowerHistory(nextValue: string) {
+    setPowerExpr(nextValue);
+    setPowerUndoStack([]);
+    setPowerRedoStack([]);
+    lastPowerEditAtRef.current = 0;
+  }
+
+  function restorePowerCaret(caret: number) {
+    requestAnimationFrame(() => {
+      if (powerInputRef.current) {
+        powerInputRef.current.focus();
+        const clamped = Math.max(0, Math.min(caret, powerInputRef.current.value.length));
+        powerInputRef.current.setSelectionRange(clamped, clamped);
+      }
+    });
+  }
+
+  function commitPowerExpr(
+    nextValue: string,
+    nextCaret: number,
+    forceSnapshot = false
+  ) {
+    if (nextValue === powerExpr) return;
+    const now = Date.now();
+    const currentCaret = powerInputRef.current?.selectionStart ?? powerExpr.length;
+    const isSmallTypingDelta =
+      !forceSnapshot &&
+      Math.abs(nextValue.length - powerExpr.length) <= 1 &&
+      now - lastPowerEditAtRef.current < 500;
+
+    if (!isSmallTypingDelta) {
+      setPowerUndoStack((prev) => [
+        ...prev.slice(-99),
+        { value: powerExpr, caret: currentCaret },
+      ]);
+    }
+    setPowerRedoStack([]);
+    lastPowerEditAtRef.current = now;
+    setPowerExpr(nextValue);
+    if (forceSnapshot) {
+      restorePowerCaret(nextCaret);
+    }
+  }
+
+  function handlePowerUndo() {
+    if (powerUndoStack.length === 0) return;
+    const prevEntry = powerUndoStack[powerUndoStack.length - 1];
+    const currentCaret = powerInputRef.current?.selectionStart ?? powerExpr.length;
+    setPowerUndoStack((prev) => prev.slice(0, -1));
+    setPowerRedoStack((prev) => [
+      ...prev.slice(-99),
+      { value: powerExpr, caret: currentCaret },
+    ]);
+    lastPowerEditAtRef.current = 0;
+    setPowerExpr(prevEntry.value);
+    restorePowerCaret(prevEntry.caret);
+  }
+
+  function handlePowerRedo() {
+    if (powerRedoStack.length === 0) return;
+    const nextEntry = powerRedoStack[powerRedoStack.length - 1];
+    const currentCaret = powerInputRef.current?.selectionStart ?? powerExpr.length;
+    setPowerRedoStack((prev) => prev.slice(0, -1));
+    setPowerUndoStack((prev) => [
+      ...prev.slice(-99),
+      { value: powerExpr, caret: currentCaret },
+    ]);
+    lastPowerEditAtRef.current = 0;
+    setPowerExpr(nextEntry.value);
+    restorePowerCaret(nextEntry.caret);
+  }
 
   function insertIntoPowerExpr(snippet: string) {
     const el = powerInputRef.current;
@@ -251,13 +334,7 @@ export function FormulaBuilderPanel({
     const nextValue = `${before}${inserted}${after}`;
     const nextCaret = before.length + inserted.length;
 
-    setPowerExpr(nextValue);
-    requestAnimationFrame(() => {
-      if (powerInputRef.current) {
-        powerInputRef.current.focus();
-        powerInputRef.current.setSelectionRange(nextCaret, nextCaret);
-      }
-    });
+    commitPowerExpr(nextValue, nextCaret, true);
   }
 
   // Guided recipe state
@@ -345,7 +422,7 @@ export function FormulaBuilderPanel({
     setTargetId(nextId);
     if (nextId === "__new") {
       setColumnName("");
-      setPowerExpr("");
+      resetPowerHistory("");
       return;
     }
     const found = fields.find((f) => f.id === nextId);
@@ -353,10 +430,10 @@ export function FormulaBuilderPanel({
       setColumnName(found.name);
       const expr = getFormulaExpression(found);
       if (expr.trim()) {
-        setPowerExpr(expr);
+        resetPowerHistory(formatFormulaForDisplay(expr, fields));
         setMode("power");
       } else {
-        setPowerExpr("");
+        resetPowerHistory("");
       }
     }
   }
@@ -491,12 +568,13 @@ export function FormulaBuilderPanel({
 
     setSaving(true);
     try {
+      const canonicalExpr = canonicalizeFormulaToKeys(activeExpr.trim(), fields);
       if (editingField) {
         const existingOpts = parseFieldOptions(editingField.options);
         await updateField(editingField.id, {
           name: trimmedName,
           type: editingField.type,
-          options: { ...existingOpts, formula: activeExpr.trim() },
+          options: { ...existingOpts, formula: canonicalExpr },
           required: editingField.required === 1,
         });
         notify.success(
@@ -507,7 +585,7 @@ export function FormulaBuilderPanel({
         const created = await createField(boardId, {
           name: trimmedName,
           type: "formula",
-          options: { formula: activeExpr.trim() },
+          options: { formula: canonicalExpr },
           required: false,
         });
         setTargetId(created.id);
@@ -628,7 +706,7 @@ export function FormulaBuilderPanel({
                 type="button"
                 onClick={() => {
                   if (mode === "guided") {
-                    setPowerExpr(guidedExpr);
+                    commitPowerExpr(guidedExpr, guidedExpr.length, true);
                   }
                   setMode("power");
                 }}
@@ -1207,7 +1285,7 @@ export function FormulaBuilderPanel({
               <button
                 type="button"
                 onClick={() => {
-                  setPowerExpr(guidedExpr);
+                  commitPowerExpr(guidedExpr, guidedExpr.length, true);
                   setMode("power");
                 }}
                 className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline shrink-0"
@@ -1220,14 +1298,64 @@ export function FormulaBuilderPanel({
         ) : (
           <div className="rounded-xl border border-border bg-background/70 p-3.5 space-y-3">
             <div className="space-y-1.5">
-              <Label htmlFor="power-formula-input" className="text-xs">
-                Formula expression
-              </Label>
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="power-formula-input" className="text-xs">
+                  Formula expression
+                </Label>
+                <div className="flex items-center gap-0.5">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    disabled={powerUndoStack.length === 0}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={handlePowerUndo}
+                    tooltip="Undo (Ctrl+Z)"
+                    aria-label="Undo formula edit"
+                  >
+                    <Undo2 className="size-3.5" />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    disabled={powerRedoStack.length === 0}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={handlePowerRedo}
+                    tooltip="Redo (Ctrl+Y)"
+                    aria-label="Redo formula edit"
+                  >
+                    <Redo2 className="size-3.5" />
+                  </Button>
+                </div>
+              </div>
               <Input
                 ref={powerInputRef}
                 id="power-formula-input"
                 value={powerExpr}
-                onChange={(e) => setPowerExpr(e.target.value)}
+                onChange={(e) =>
+                  commitPowerExpr(
+                    e.target.value,
+                    e.target.selectionStart ?? e.target.value.length
+                  )
+                }
+                onKeyDown={(e) => {
+                  const mod = e.ctrlKey || e.metaKey;
+                  if (!mod) return;
+                  const key = e.key.toLowerCase();
+                  if (!e.shiftKey && key === "z") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    handlePowerUndo();
+                  } else if (
+                    (!e.shiftKey && key === "y") ||
+                    (e.shiftKey && key === "z")
+                  ) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    handlePowerRedo();
+                  }
+                }}
                 placeholder='e.g. AGE({Birth Date}) or IFS({Score} >= 90, "A", "B")'
                 className="font-mono text-xs"
               />

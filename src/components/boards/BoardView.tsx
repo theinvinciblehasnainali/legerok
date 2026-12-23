@@ -138,6 +138,9 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
   const [renameValue, setRenameValue] = useState("");
 
   const [search, setSearch] = useState(initialSessionUi.search ?? "");
+  const [debouncedSearch, setDebouncedSearch] = useState(
+    initialSessionUi.search ?? ""
+  );
   const [filterGroup, setFilterGroup] =
     useState<ConditionGroup>(EMPTY_FILTER_GROUP);
   const [filterBuilderOpen, setFilterBuilderOpen] = useState(Boolean(initialSessionUi.filterBuilderOpen));
@@ -224,6 +227,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     hydratedBoardRef.current = null;
     const savedUi = loadBoardSessionUI(boardId);
     setSearch(savedUi.search ?? "");
+    setDebouncedSearch(savedUi.search ?? "");
     setFilterGroup(EMPTY_FILTER_GROUP);
     setFilterBuilderOpen(Boolean(savedUi.filterBuilderOpen));
     setFormulaBuilderOpen(Boolean(savedUi.formulaBuilderOpen));
@@ -247,10 +251,18 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     void loadAll(true);
   }, [boardId]);
 
+  // Debounce search input so typing stays responsive on large boards.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [search]);
+
   useEffect(() => {
     if (hydratedBoardRef.current !== boardId) return;
     saveBoardSessionUI(boardId, {
-      search,
+      search: debouncedSearch,
       filterBuilderOpen,
       formulaBuilderOpen,
       rulesModalOpen,
@@ -263,7 +275,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     });
   }, [
     boardId,
-    search,
+    debouncedSearch,
     filterBuilderOpen,
     formulaBuilderOpen,
     rulesModalOpen,
@@ -553,33 +565,76 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
   const conditionFields = useMemo(() => getConditionFields(fields), [fields]);
   const conditionFieldMap = useMemo(() => buildFieldMap(fields), [fields]);
 
-  const filteredAndSortedRecords = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const hasFilterRules = filterGroup.conditions.length > 0;
+  const rowCacheRef = useRef<{
+    fields: Field[];
+    now: Date;
+    entries: Map<
+      string,
+      { rawData: string; data: RecordData; searchText: string }
+    >;
+  }>({ fields, now, entries: new Map() });
 
-    const filtered = records.filter((rec) => {
-      if (showArchived ? !rec.archived_at : Boolean(rec.archived_at)) {
-        return false;
+  const { enrichedDataById, searchTextById } = useMemo(() => {
+    const prev = rowCacheRef.current;
+    const sameContext = prev.fields === fields && prev.now === now;
+    const prevEntries = sameContext ? prev.entries : new Map();
+    const nextEntries = new Map<
+      string,
+      { rawData: string; data: RecordData; searchText: string }
+    >();
+    const dataMap = new Map<string, RecordData>();
+    const searchMap = new Map<string, string>();
+
+    for (const rec of records) {
+      const cached = prevEntries.get(rec.id);
+      if (cached && cached.rawData === rec.data) {
+        nextEntries.set(rec.id, cached);
+        dataMap.set(rec.id, cached.data);
+        searchMap.set(rec.id, cached.searchText);
+        continue;
       }
       const data = enrichRecordDataWithFormulas(
         fields,
         parseRecordData(rec.data),
         now
       );
+      const parts: string[] = [];
+      for (const f of fields) {
+        const val = data[f.key];
+        if (val === undefined || val === null) continue;
+        parts.push(Array.isArray(val) ? val.join(" ") : String(val));
+      }
+      const entry = {
+        rawData: rec.data,
+        data,
+        searchText: parts.join("\n").toLowerCase(),
+      };
+      nextEntries.set(rec.id, entry);
+      dataMap.set(rec.id, entry.data);
+      searchMap.set(rec.id, entry.searchText);
+    }
 
+    rowCacheRef.current = { fields, now, entries: nextEntries };
+    return { enrichedDataById: dataMap, searchTextById: searchMap };
+  }, [records, fields, now]);
+
+  const filteredAndSortedRecords = useMemo(() => {
+    const q = debouncedSearch.trim().toLowerCase();
+    const hasFilterRules = filterGroup.conditions.length > 0;
+
+    const filtered = records.filter((rec) => {
+      if (showArchived ? !rec.archived_at : Boolean(rec.archived_at)) {
+        return false;
+      }
       if (needsAttentionOnly && !activeReminders.has(rec.id)) return false;
 
       if (q) {
-        const matchesSearch = fields.some((f) => {
-          const val = data[f.key];
-          if (val === undefined || val === null) return false;
-          const str = Array.isArray(val) ? val.join(" ") : String(val);
-          return str.toLowerCase().includes(q);
-        });
-        if (!matchesSearch) return false;
+        const hay = searchTextById.get(rec.id) ?? "";
+        if (!hay.includes(q)) return false;
       }
 
       if (hasFilterRules) {
+        const data = enrichedDataById.get(rec.id) ?? {};
         const passes = evaluateGroup(filterGroup, {
           record: rec,
           data,
@@ -594,26 +649,21 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
 
     if (!sort) return filtered;
 
-    return [...filtered].sort((a, b) => {
-      const da = enrichRecordDataWithFormulas(
-        fields,
-        parseRecordData(a.data),
-        now
-      )[sort.fieldKey];
-      const db = enrichRecordDataWithFormulas(
-        fields,
-        parseRecordData(b.data),
-        now
-      )[sort.fieldKey];
-      const sa = Array.isArray(da) ? da.join(", ") : String(da ?? "");
-      const sb = Array.isArray(db) ? db.join(", ") : String(db ?? "");
-      const cmp = sa.localeCompare(sb, undefined, { numeric: true });
+    const decorated = filtered.map((rec) => {
+      const val = enrichedDataById.get(rec.id)?.[sort.fieldKey];
+      const str = Array.isArray(val) ? val.join(", ") : String(val ?? "");
+      return { rec, str };
+    });
+    decorated.sort((a, b) => {
+      const cmp = a.str.localeCompare(b.str, undefined, { numeric: true });
       return sort.direction === "asc" ? cmp : -cmp;
     });
+    return decorated.map((item) => item.rec);
   }, [
     records,
-    fields,
-    search,
+    enrichedDataById,
+    searchTextById,
+    debouncedSearch,
     filterGroup,
     conditionFieldMap,
     now,
@@ -1155,14 +1205,34 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
       {fields.length > 0 && records.length > 0 && (
         <div className="flex flex-wrap items-center gap-3">
           <div className="relative flex-1 min-w-[220px] max-w-sm">
-            <Search className="size-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="size-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <Input
               ref={searchInputRef}
               placeholder="Search records..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="pl-9"
+              className={search ? "pl-9 pr-8" : "pl-9"}
             />
+            {search && (
+              <Tooltip
+                content="Clear search"
+                side="top"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2"
+              >
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => {
+                    setSearch("");
+                    setDebouncedSearch("");
+                    searchInputRef.current?.focus();
+                  }}
+                  className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                >
+                  <X className="size-3.5" />
+                </button>
+              </Tooltip>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -1517,6 +1587,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
             }
             reminders={activeReminders}
             formatting={formatting}
+            enrichedDataById={enrichedDataById}
           />
         </div>
       )}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Field, FieldValue, RecordData, RecordItem } from "@/types";
 import type { SummaryOp } from "@/lib/boards";
@@ -62,7 +62,13 @@ interface RecordsTableProps {
   reminders: Map<string, ReminderRule[]>;
   /** record id -> conditional formatting for that record. */
   formatting: Map<string, RecordFormat>;
+  /** Optional pre-parsed & formula-enriched row data keyed by record id. */
+  enrichedDataById?: Map<string, RecordData>;
 }
+
+const VIRTUALIZE_THRESHOLD = 100;
+const ROW_HEIGHT_ESTIMATE = 48;
+const VIRTUALIZE_OVERSCAN = 10;
 
 const COL_WIDTHS_PREFIX = "legerok:col-widths:v1:";
 
@@ -251,7 +257,8 @@ function computeSummaryValue(
   fields: Field[],
   field: Field,
   records: RecordItem[],
-  op: SummaryOp
+  op: SummaryOp,
+  enrichedDataById?: Map<string, RecordData>
 ): string {
   if (op === "none") return "";
   if (op === "count") return `${records.length}`;
@@ -259,9 +266,10 @@ function computeSummaryValue(
   let filled = 0;
   const nums: number[] = [];
   for (const r of records) {
-    const val = enrichRecordDataWithFormulas(fields, parseRecordData(r.data))[
-      field.key
-    ];
+    const rowData =
+      enrichedDataById?.get(r.id) ??
+      enrichRecordDataWithFormulas(fields, parseRecordData(r.data));
+    const val = rowData[field.key];
     const isEmpty =
       val === undefined ||
       val === null ||
@@ -309,6 +317,7 @@ export function RecordsTable({
   onChangeColumnSummary,
   reminders,
   formatting,
+  enrichedDataById,
 }: RecordsTableProps) {
   const [colWidths, setColWidths] = useState<Record<string, number>>(() =>
     readColWidths(boardId)
@@ -325,12 +334,85 @@ export function RecordsTable({
     y: number;
   } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const resizingRef = useRef<{
     fieldKey: string;
     startX: number;
     startWidth: number;
   } | null>(null);
   const skipBlurCommitRef = useRef(false);
+  const [visibleRange, setVisibleRange] = useState<{
+    start: number;
+    end: number;
+  }>({ start: 0, end: 60 });
+
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+
+    function updateRange() {
+      const el = scrollContainerRef.current;
+      if (!el) return;
+      const height = el.clientHeight || 600;
+      const top = el.scrollTop;
+      const nextStart = Math.max(
+        0,
+        Math.floor(top / ROW_HEIGHT_ESTIMATE) - VIRTUALIZE_OVERSCAN
+      );
+      const nextEnd = Math.min(
+        records.length,
+        Math.ceil((top + height) / ROW_HEIGHT_ESTIMATE) + VIRTUALIZE_OVERSCAN
+      );
+      setVisibleRange((prev) =>
+        prev.start === nextStart && prev.end === nextEnd
+          ? prev
+          : { start: nextStart, end: nextEnd }
+      );
+    }
+
+    updateRange();
+    container.addEventListener("scroll", updateRange, { passive: true });
+    const ro = new ResizeObserver(updateRange);
+    ro.observe(container);
+    return () => {
+      container.removeEventListener("scroll", updateRange);
+      ro.disconnect();
+    };
+  }, [records.length]);
+
+  useEffect(() => {
+    if (!focusedRecordId || records.length <= VIRTUALIZE_THRESHOLD) return;
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const idx = records.findIndex((r) => r.id === focusedRecordId);
+    if (idx < 0) return;
+    const rowTop = idx * ROW_HEIGHT_ESTIMATE;
+    const rowBottom = rowTop + ROW_HEIGHT_ESTIMATE;
+    const viewTop = container.scrollTop;
+    const viewBottom = viewTop + container.clientHeight - 88;
+    if (rowTop < viewTop) {
+      container.scrollTop = Math.max(0, rowTop - 40);
+    } else if (rowBottom > viewBottom) {
+      container.scrollTop = Math.max(0, rowBottom - container.clientHeight + 88);
+    }
+  }, [focusedRecordId, records]);
+
+  const computedSummaries = useMemo(() => {
+    const result: Record<string, string> = {};
+    if (!onChangeColumnSummary || records.length === 0) return result;
+    for (const field of fields) {
+      const op: SummaryOp = columnSummaries[field.key] ?? "none";
+      if (op === "none") continue;
+      result[field.key] = computeSummaryValue(
+        fields,
+        field,
+        records,
+        op,
+        enrichedDataById
+      );
+    }
+    return result;
+  }, [fields, records, columnSummaries, onChangeColumnSummary, enrichedDataById]);
 
   useEffect(() => {
     setColWidths(readColWidths(boardId));
@@ -658,9 +740,28 @@ export function RecordsTable({
     records.length > 0 &&
     records.every((r) => selectedIds!.has(r.id));
 
+  const isVirtualized = records.length > VIRTUALIZE_THRESHOLD;
+  const startIdx = isVirtualized
+    ? Math.min(visibleRange.start, Math.max(0, records.length - 1))
+    : 0;
+  const endIdx = isVirtualized
+    ? Math.min(records.length, Math.max(visibleRange.end, startIdx + 1))
+    : records.length;
+  const renderedRecords = isVirtualized
+    ? records.slice(startIdx, endIdx)
+    : records;
+  const topSpacerHeight = isVirtualized ? startIdx * ROW_HEIGHT_ESTIMATE : 0;
+  const bottomSpacerHeight = isVirtualized
+    ? Math.max(0, records.length - endIdx) * ROW_HEIGHT_ESTIMATE
+    : 0;
+  const totalColSpan = fields.length + (hasSelection ? 1 : 0) + 1;
+
   return (
     <div className="border rounded-2xl overflow-hidden bg-card">
-      <div className="overflow-auto max-h-[calc(100vh-280px)]">
+      <div
+        ref={scrollContainerRef}
+        className="overflow-auto max-h-[calc(100vh-280px)]"
+      >
         <table className="w-full text-sm text-left border-collapse">
           <thead className="sticky top-0 z-20 bg-muted border-b text-xs uppercase text-muted-foreground">
             <tr>
@@ -716,11 +817,21 @@ export function RecordsTable({
             </tr>
           </thead>
           <tbody className="divide-y">
-            {records.map((record) => {
-              const data = enrichRecordDataWithFormulas(
-                fields,
-                parseRecordData(record.data)
-              );
+            {topSpacerHeight > 0 && (
+              <tr aria-hidden="true">
+                <td
+                  colSpan={totalColSpan}
+                  style={{ height: topSpacerHeight, padding: 0, border: 0 }}
+                />
+              </tr>
+            )}
+            {renderedRecords.map((record) => {
+              const data =
+                enrichedDataById?.get(record.id) ??
+                enrichRecordDataWithFormulas(
+                  fields,
+                  parseRecordData(record.data)
+                );
               const formLogic = computeFormLogic(rules, fields, data, record);
               const active = reminders.get(record.id) ?? [];
               const format = formatting.get(record.id);
@@ -865,6 +976,14 @@ export function RecordsTable({
                 </tr>
               );
             })}
+            {bottomSpacerHeight > 0 && (
+              <tr aria-hidden="true">
+                <td
+                  colSpan={totalColSpan}
+                  style={{ height: bottomSpacerHeight, padding: 0, border: 0 }}
+                />
+              </tr>
+            )}
           </tbody>
           {onChangeColumnSummary && records.length > 0 && (
             <tfoot className="sticky bottom-0 z-20 bg-muted border-t text-xs">
@@ -895,7 +1014,7 @@ export function RecordsTable({
                         ] as { value: SummaryOp; label: string }[])
                       : []),
                   ];
-                  const computed = computeSummaryValue(fields, field, records, op);
+                  const computed = computedSummaries[field.key] ?? "";
                   return (
                     <td key={field.id} className="px-4 py-2 whitespace-nowrap">
                       <div className="flex items-center gap-2">
