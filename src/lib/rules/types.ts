@@ -85,6 +85,8 @@ export interface Condition {
    */
   valueField?: string;
   unit?: TimeUnit;
+  /** Optional on/off toggle (defaults to true when omitted). */
+  enabled?: boolean;
 }
 
 export interface ConditionGroup {

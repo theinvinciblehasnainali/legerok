@@ -4,6 +4,8 @@ import { Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import { Tooltip } from "@/components/ui/tooltip";
 import {
   fieldGroup,
   getOperatorsFor,
@@ -28,6 +30,10 @@ interface ConditionBuilderProps {
   emptyHint?: string;
   /** Expose update-transition operators (changed, changed from, changed to). */
   allowChangeOperators?: boolean;
+  /** Show an on/off toggle switch on each condition row. */
+  allowToggle?: boolean;
+  /** Optional right-aligned actions rendered on the same row as the add button. */
+  footerActions?: ReactNode;
 }
 
 export function newCondition(fields: ConditionField[]): Condition {
@@ -115,7 +121,7 @@ function ValueEditor({
       );
     }
     return (
-      <div className="flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5 min-h-9">
         {choices.map((choice) => {
           const on = selected.includes(choice);
           return (
@@ -225,6 +231,8 @@ export function ConditionBuilder({
   addLabel = "Add condition",
   emptyHint,
   allowChangeOperators = false,
+  allowToggle = false,
+  footerActions,
 }: ConditionBuilderProps) {
   const fieldMap = new Map(fields.map((f) => [f.key, f]));
 
@@ -288,11 +296,28 @@ export function ConditionBuilder({
         const operators = field
           ? getOperatorsFor(field.type, allowChangeOperators && !field.system)
           : [];
+        const isEnabled = cond.enabled !== false;
         return (
           <div
             key={cond.id}
             className="flex flex-wrap items-start gap-2 rounded-xl border bg-muted/20 p-2"
           >
+            {allowToggle && (
+              <Tooltip
+                content={isEnabled ? "Disable condition" : "Enable condition"}
+                side="top"
+                className="self-center mr-0.5"
+              >
+                <Switch
+                  size="sm"
+                  checked={isEnabled}
+                  aria-label={isEnabled ? "Disable condition" : "Enable condition"}
+                  onCheckedChange={(enabled) =>
+                    updateCondition(cond.id, { enabled })
+                  }
+                />
+              </Tooltip>
+            )}
             <Select
               className="w-48"
               value={cond.field}
@@ -339,21 +364,24 @@ export function ConditionBuilder({
         );
       })}
 
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        disabled={fields.length === 0}
-        onClick={() =>
-          onChange({
-            ...group,
-            conditions: [...group.conditions, newCondition(fields)],
-          })
-        }
-      >
-        <Plus className="size-3.5" />
-        {addLabel}
-      </Button>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={fields.length === 0}
+          onClick={() =>
+            onChange({
+              ...group,
+              conditions: [...group.conditions, newCondition(fields)],
+            })
+          }
+        >
+          <Plus className="size-3.5" />
+          {addLabel}
+        </Button>
+        {footerActions}
+      </div>
     </div>
   );
 }

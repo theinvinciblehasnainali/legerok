@@ -174,6 +174,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     new Set()
   );
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [confirmClearFilters, setConfirmClearFilters] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
   const [redoStack, setRedoStack] = useState<UndoEntry[]>([]);
@@ -618,9 +619,14 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     return { enrichedDataById: dataMap, searchTextById: searchMap };
   }, [records, fields, now]);
 
+  const activeFilterCount = useMemo(
+    () => filterGroup.conditions.filter((c) => c.enabled !== false).length,
+    [filterGroup.conditions]
+  );
+
   const filteredAndSortedRecords = useMemo(() => {
     const q = debouncedSearch.trim().toLowerCase();
-    const hasFilterRules = filterGroup.conditions.length > 0;
+    const hasFilterRules = activeFilterCount > 0;
 
     const filtered = records.filter((rec) => {
       if (showArchived ? !rec.archived_at : Boolean(rec.archived_at)) {
@@ -665,6 +671,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     searchTextById,
     debouncedSearch,
     filterGroup,
+    activeFilterCount,
     conditionFieldMap,
     now,
     sort,
@@ -1239,7 +1246,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
             <Button
               type="button"
               variant={
-                filterGroup.conditions.length > 0 || filterBuilderOpen
+                activeFilterCount > 0 || filterBuilderOpen
                   ? "default"
                   : "outline"
               }
@@ -1250,22 +1257,12 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
               Filter
               {filterGroup.conditions.length > 0 && (
                 <span className="ml-0.5 rounded-full bg-background/20 px-1.5 py-0.2 text-xs font-semibold">
-                  {filterGroup.conditions.length}
+                  {activeFilterCount === filterGroup.conditions.length
+                    ? activeFilterCount
+                    : `${activeFilterCount}/${filterGroup.conditions.length}`}
                 </span>
               )}
             </Button>
-
-            {filterGroup.conditions.length > 0 && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setFilterGroup(EMPTY_FILTER_GROUP)}
-              >
-                <X className="size-3.5" />
-                Clear
-              </Button>
-            )}
 
             <Button
               type="button"
@@ -1374,6 +1371,24 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
         </div>
       )}
 
+      {fields.length > 0 &&
+        records.length > 0 &&
+        (debouncedSearch.trim().length > 0 ||
+          activeFilterCount > 0 ||
+          needsAttentionOnly) && (() => {
+          const scopeTotal = showArchived
+            ? archivedCount
+            : activeRecordsList.length;
+          const shown = filteredAndSortedRecords.length;
+          return (
+            <p className="-mt-3 text-xs text-muted-foreground tabular-nums">
+              Showing {shown.toLocaleString()} of {scopeTotal.toLocaleString()}{" "}
+              {showArchived ? "archived " : ""}
+              {scopeTotal === 1 ? "record" : "records"}
+            </p>
+          );
+        })()}
+
       {/* Multi-Field Filter Builder */}
       {fields.length > 0 && records.length > 0 && filterBuilderOpen && (
         <Card className="border-border/80 bg-muted/20">
@@ -1382,27 +1397,15 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
               <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
                 Filter records
               </span>
-              <div className="flex items-center gap-2">
-                {filterGroup.conditions.length > 0 && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setFilterGroup(EMPTY_FILTER_GROUP)}
-                  >
-                    Clear all
-                  </Button>
-                )}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  onClick={() => setFilterBuilderOpen(false)}
-                  tooltip="Close filter builder"
-                >
-                  <X className="size-3.5" />
-                </Button>
-              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                onClick={() => setFilterBuilderOpen(false)}
+                tooltip="Close filter builder"
+              >
+                <X className="size-3.5" />
+              </Button>
             </div>
             <ConditionBuilder
               group={filterGroup}
@@ -1410,6 +1413,20 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
               onChange={setFilterGroup}
               addLabel="Add filter"
               emptyHint="No filters active — showing all records."
+              allowToggle
+              footerActions={
+                filterGroup.conditions.length > 0 ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="text-destructive hover:text-destructive hover:bg-destructive/10"
+                    onClick={() => setConfirmClearFilters(true)}
+                  >
+                    Clear all
+                  </Button>
+                ) : undefined
+              }
             />
           </CardContent>
         </Card>
@@ -1801,6 +1818,19 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
         destructive
         onConfirm={() => void handleBulkDeleteConfirmed()}
         onCancel={() => setConfirmBulkDelete(false)}
+      />
+
+      <ConfirmDialog
+        open={confirmClearFilters}
+        title="Clear all filters?"
+        description={`This will remove all ${filterGroup.conditions.length} filter ${filterGroup.conditions.length === 1 ? "condition" : "conditions"} from this board.`}
+        confirmLabel="Clear all"
+        destructive
+        onConfirm={() => {
+          setFilterGroup(EMPTY_FILTER_GROUP);
+          setConfirmClearFilters(false);
+        }}
+        onCancel={() => setConfirmClearFilters(false)}
       />
 
       {(() => {

@@ -428,12 +428,13 @@ export function evaluateCondition(cond: Condition, ctx: EvalContext): boolean {
   }
 }
 
-/** An empty group is "false" so it never triggers / never stops. */
+/** An empty (or fully disabled) group is "false" so it never triggers / never stops. */
 export function evaluateGroup(group: ConditionGroup, ctx: EvalContext): boolean {
-  if (group.conditions.length === 0) return false;
+  const active = group.conditions.filter((c) => c.enabled !== false);
+  if (active.length === 0) return false;
   return group.match === "any"
-    ? group.conditions.some((c) => evaluateCondition(c, ctx))
-    : group.conditions.every((c) => evaluateCondition(c, ctx));
+    ? active.some((c) => evaluateCondition(c, ctx))
+    : active.every((c) => evaluateCondition(c, ctx));
 }
 
 /* ------------------------------ Display ----------------------------- */
