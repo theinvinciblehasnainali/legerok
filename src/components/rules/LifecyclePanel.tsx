@@ -2,6 +2,8 @@ import { useMemo, useState } from "react";
 import { Archive, Pencil, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Switch } from "@/components/ui/switch";
+import { Tooltip } from "@/components/ui/tooltip";
 import {
   CardContent,
   CardDescription,
@@ -272,11 +274,10 @@ export function LifecyclePanel({
             />
 
             <label className="flex items-center gap-2 text-sm cursor-pointer">
-              <Checkbox
+              <Switch
+                size="sm"
                 checked={draft.enabled}
-                onChange={(e) =>
-                  setDraft({ ...draft, enabled: e.target.checked })
-                }
+                onCheckedChange={(enabled) => setDraft({ ...draft, enabled })}
               />
               Enabled
             </label>
@@ -316,9 +317,7 @@ export function LifecyclePanel({
                 return (
                   <li
                     key={rule.id}
-                    className={`rounded-xl border p-3 flex items-start gap-3 ${
-                      rule.enabled ? "" : "opacity-60"
-                    }`}
+                    className="rounded-xl border p-3 flex items-start gap-3"
                   >
                     <Archive className="mt-0.5 size-4 shrink-0 text-primary" />
                     <div className="min-w-0 flex-1 space-y-1">
@@ -340,14 +339,18 @@ export function LifecyclePanel({
                       </p>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
-                      <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer pr-1">
-                        <Checkbox
+                      <Tooltip
+                        content={rule.enabled ? "Disable rule" : "Enable rule"}
+                        side="top"
+                        className="mr-1"
+                      >
+                        <Switch
                           size="sm"
                           checked={rule.enabled}
-                          onChange={() => void handleToggle(rule)}
+                          aria-label={rule.enabled ? "Disable rule" : "Enable rule"}
+                          onCheckedChange={() => void handleToggle(rule)}
                         />
-                        On
-                      </label>
+                      </Tooltip>
                       <Button
                         variant="ghost"
                         size="icon-xs"
