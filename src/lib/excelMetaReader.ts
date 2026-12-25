@@ -395,6 +395,46 @@ function mergeDropdownChoices(
   }
 }
 
+function extractWorksheetXmlnsAttrs(sheetXml: string): string {
+  const nsMap = new Map<string, string>();
+  const wsOpenMatch = sheetXml.match(/<(?:[a-zA-Z0-9]+:)?worksheet\b([^>]*)>/);
+  if (wsOpenMatch) {
+    const attrs = wsOpenMatch[1];
+    const xmlnsRe = /\bxmlns:([A-Za-z_][\w.-]*)\s*=\s*(["'])([^"']*)\2/g;
+    let m: RegExpExecArray | null;
+    while ((m = xmlnsRe.exec(attrs)) !== null) {
+      nsMap.set(m[1], m[3]);
+    }
+  }
+  // Fallback defaults for nested <ext> blocks where Excel may declare x14/xm locally
+  if (!nsMap.has("x14")) {
+    nsMap.set("x14", "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main");
+  }
+  if (!nsMap.has("xm")) {
+    nsMap.set("xm", "http://schemas.microsoft.com/office/excel/2006/main");
+  }
+  return Array.from(nsMap.entries())
+    .map(([prefix, uri]) => `xmlns:${prefix}="${uri}"`)
+    .join(" ");
+}
+
+function parseXmlFragment(
+  parser: DOMParser,
+  xmlnsAttrs: string,
+  fragment: string,
+  label: string
+): Document {
+  const doc = parser.parseFromString(
+    `<root ${xmlnsAttrs}>${fragment}</root>`,
+    "application/xml"
+  );
+  const err = doc.getElementsByTagName("parsererror")[0];
+  if (err) {
+    console.warn(`[excelMetaReader] Failed to parse ${label}:`, err.textContent?.trim());
+  }
+  return doc;
+}
+
 /**
  * Extracts only `<dataValidations>` and `<conditionalFormatting>` (plus `<dxfs>` colors)
  * directly from the `.xlsx` ZIP/XML per ECMA-376, skipping `<sheetData>` completely so
@@ -454,15 +494,13 @@ export async function extractExcelExternalMetadata(
   }
 
   const parser = new DOMParser();
+  const xmlnsAttrs = extractWorksheetXmlnsAttrs(sheetXml);
   const definedNames = parseDefinedNames(wbXml);
 
   // 1. Data validation list dropdowns (standard + modern x14:dataValidations)
   if (dvMatches.length > 0) {
     for (const block of dvMatches) {
-      // Wrap with xmlns declarations for common OOXML prefixes in case the extracted
-      // fragment relies on namespace declarations from the root <worksheet> element.
-      const wrapped = `<root xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">${block}</root>`;
-      const dvDoc = parser.parseFromString(wrapped, "application/xml");
+      const dvDoc = parseXmlFragment(parser, xmlnsAttrs, block, "dataValidations");
       for (const dv of elementsByLocalName(dvDoc, "dataValidation")) {
         if (dv.getAttribute("type") !== "list") continue;
         // Standard uses sqref attribute; x14 uses nested <xm:sqref> element.
@@ -493,8 +531,12 @@ export async function extractExcelExternalMetadata(
   // 2. Conditional formatting rules
   if (cfMatches.length > 0) {
     const dxfColors = parseDxfColors(stylesXml);
-    const wrappedCfs = `<root>${cfMatches.join("")}</root>`;
-    const cfDoc = parser.parseFromString(wrappedCfs, "application/xml");
+    const cfDoc = parseXmlFragment(
+      parser,
+      xmlnsAttrs,
+      cfMatches.join(""),
+      "conditionalFormatting"
+    );
 
     for (const cf of elementsByLocalName(cfDoc, "conditionalFormatting")) {
       const sqref = cf.getAttribute("sqref") ?? "";
