@@ -1,5 +1,6 @@
 import { createBoard, getBoards } from "@/lib/boards";
 import { createField, getFields } from "@/lib/fields";
+import { enrichRecordDataWithFormulas } from "@/lib/formula";
 import {
   createRecord,
   deleteRecord,
@@ -121,26 +122,94 @@ export function getRegisteredTools(
     },
     {
       name: "query_records",
-      description: "List or search records in a board.",
+      description:
+        "List or search records in a board with pagination. Searches field values only (never keys) and returns matched_fields when searching.",
       parameters: {
         type: "object",
         properties: {
-          board_id: { type: "string" },
+          board_id: { type: "string", description: "The board ID" },
           search: {
             type: "string",
-            description: "Optional case-insensitive text search across all fields",
+            description: "Optional case-insensitive text search across field values",
+          },
+          field: {
+            type: "string",
+            description: "Optional field key or display name to scope the search to",
+          },
+          limit: {
+            type: "number",
+            description: "Maximum records to return (default 50, max 200)",
+          },
+          offset: {
+            type: "number",
+            description: "Number of matching records to skip (default 0)",
           },
         },
         required: ["board_id"],
       },
       execute: async (args) => {
-        const records = await getRecords(String(args.board_id));
-        const q = args.search ? String(args.search).toLowerCase() : "";
-        return records
-          .map((r) => ({ id: r.id, ...parseRecordData(r.data) }))
-          .filter((row) =>
-            q ? JSON.stringify(row).toLowerCase().includes(q) : true
+        const boardId = String(args.board_id);
+        const [fields, records] = await Promise.all([
+          getFields(boardId),
+          getRecords(boardId),
+        ]);
+        const q = args.search ? String(args.search).trim().toLowerCase() : "";
+        const rawField = args.field ? String(args.field).trim() : "";
+        const targetField = rawField
+          ? fields.find(
+              (f) =>
+                f.key === rawField ||
+                f.name.toLowerCase() === rawField.toLowerCase()
+            )
+          : undefined;
+        if (rawField && !targetField) {
+          throw new Error(`Unknown field '${rawField}' on board ${boardId}.`);
+        }
+
+        const searchFields = targetField ? [targetField] : fields;
+        const limitRaw = Number(args.limit);
+        const limit = Number.isFinite(limitRaw)
+          ? Math.min(200, Math.max(1, Math.floor(limitRaw)))
+          : 50;
+        const offsetRaw = Number(args.offset);
+        const offset = Number.isFinite(offsetRaw)
+          ? Math.max(0, Math.floor(offsetRaw))
+          : 0;
+
+        const now = new Date();
+        const matches: Record<string, unknown>[] = [];
+        for (const r of records) {
+          const data = enrichRecordDataWithFormulas(
+            fields,
+            parseRecordData(r.data),
+            now
           );
+          if (!q) {
+            matches.push({ id: r.id, ...data });
+            continue;
+          }
+          const matchedFields: string[] = [];
+          for (const f of searchFields) {
+            const val = data[f.key];
+            if (val === undefined || val === null) continue;
+            const str = Array.isArray(val) ? val.join(" ") : String(val);
+            if (str.toLowerCase().includes(q)) {
+              matchedFields.push(f.key);
+            }
+          }
+          if (matchedFields.length > 0) {
+            matches.push({ id: r.id, ...data, matched_fields: matchedFields });
+          }
+        }
+
+        const page = matches.slice(offset, offset + limit);
+        return {
+          total: matches.length,
+          returned: page.length,
+          offset,
+          limit,
+          records: page,
+        };
       },
     },
     {

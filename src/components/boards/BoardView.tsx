@@ -34,6 +34,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Select } from "@/components/ui/select";
 import { Tooltip } from "@/components/ui/tooltip";
 import { FieldManagerModal } from "@/components/fields/FieldManagerModal";
 import { RecordFormModal } from "@/components/records/RecordFormModal";
@@ -84,6 +85,7 @@ interface UndoEntry {
 
 interface BoardSessionUIState {
   search?: string;
+  searchFieldKey?: string;
   filterBuilderOpen?: boolean;
   formulaBuilderOpen?: boolean;
   rulesModalOpen?: boolean;
@@ -140,6 +142,9 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
   const [search, setSearch] = useState(initialSessionUi.search ?? "");
   const [debouncedSearch, setDebouncedSearch] = useState(
     initialSessionUi.search ?? ""
+  );
+  const [searchFieldKey, setSearchFieldKey] = useState(
+    initialSessionUi.searchFieldKey ?? ""
   );
   const [filterGroup, setFilterGroup] =
     useState<ConditionGroup>(EMPTY_FILTER_GROUP);
@@ -229,6 +234,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     const savedUi = loadBoardSessionUI(boardId);
     setSearch(savedUi.search ?? "");
     setDebouncedSearch(savedUi.search ?? "");
+    setSearchFieldKey(savedUi.searchFieldKey ?? "");
     setFilterGroup(EMPTY_FILTER_GROUP);
     setFilterBuilderOpen(Boolean(savedUi.filterBuilderOpen));
     setFormulaBuilderOpen(Boolean(savedUi.formulaBuilderOpen));
@@ -264,6 +270,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     if (hydratedBoardRef.current !== boardId) return;
     saveBoardSessionUI(boardId, {
       search: debouncedSearch,
+      searchFieldKey: searchFieldKey || undefined,
       filterBuilderOpen,
       formulaBuilderOpen,
       rulesModalOpen,
@@ -277,6 +284,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
   }, [
     boardId,
     debouncedSearch,
+    searchFieldKey,
     filterBuilderOpen,
     formulaBuilderOpen,
     rulesModalOpen,
@@ -619,6 +627,15 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     return { enrichedDataById: dataMap, searchTextById: searchMap };
   }, [records, fields, now]);
 
+  const activeSearchField = useMemo(
+    () =>
+      searchFieldKey
+        ? fields.find((f) => f.key === searchFieldKey) ?? null
+        : null,
+    [fields, searchFieldKey]
+  );
+  const activeSearchFieldKey = activeSearchField?.key ?? "";
+
   const activeFilterCount = useMemo(
     () => filterGroup.conditions.filter((c) => c.enabled !== false).length,
     [filterGroup.conditions]
@@ -635,8 +652,15 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
       if (needsAttentionOnly && !activeReminders.has(rec.id)) return false;
 
       if (q) {
-        const hay = searchTextById.get(rec.id) ?? "";
-        if (!hay.includes(q)) return false;
+        if (activeSearchFieldKey) {
+          const val = enrichedDataById.get(rec.id)?.[activeSearchFieldKey];
+          if (val === undefined || val === null) return false;
+          const str = Array.isArray(val) ? val.join(" ") : String(val);
+          if (!str.toLowerCase().includes(q)) return false;
+        } else {
+          const hay = searchTextById.get(rec.id) ?? "";
+          if (!hay.includes(q)) return false;
+        }
       }
 
       if (hasFilterRules) {
@@ -670,6 +694,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
     enrichedDataById,
     searchTextById,
     debouncedSearch,
+    activeSearchFieldKey,
     filterGroup,
     activeFilterCount,
     conditionFieldMap,
@@ -1211,35 +1236,53 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
       {/* Search & Filter Toolbar */}
       {fields.length > 0 && records.length > 0 && (
         <div className="flex flex-wrap items-center gap-3">
-          <div className="relative flex-1 min-w-[220px] max-w-sm">
-            <Search className="size-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <Input
-              ref={searchInputRef}
-              placeholder="Search records..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className={search ? "pl-9 pr-8" : "pl-9"}
-            />
-            {search && (
-              <Tooltip
-                content="Clear search"
-                side="top"
-                className="absolute right-1.5 top-1/2 -translate-y-1/2"
-              >
-                <button
-                  type="button"
-                  aria-label="Clear search"
-                  onClick={() => {
-                    setSearch("");
-                    setDebouncedSearch("");
-                    searchInputRef.current?.focus();
-                  }}
-                  className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+          <div className="flex items-center gap-1.5 flex-1 min-w-[280px] max-w-md">
+            <div className="relative flex-1 min-w-[160px]">
+              <Search className="size-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Input
+                ref={searchInputRef}
+                placeholder={
+                  activeSearchField
+                    ? `Search in ${activeSearchField.name}...`
+                    : "Search records..."
+                }
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className={search ? "pl-9 pr-8" : "pl-9"}
+              />
+              {search && (
+                <Tooltip
+                  content="Clear search"
+                  side="top"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2"
                 >
-                  <X className="size-3.5" />
-                </button>
-              </Tooltip>
-            )}
+                  <button
+                    type="button"
+                    aria-label="Clear search"
+                    onClick={() => {
+                      setSearch("");
+                      setDebouncedSearch("");
+                      searchInputRef.current?.focus();
+                    }}
+                    className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                </Tooltip>
+              )}
+            </div>
+            <Tooltip content="Search scope" side="top" className="shrink-0">
+              <Select
+                aria-label="Search field scope"
+                value={activeSearchFieldKey}
+                onValueChange={setSearchFieldKey}
+                options={[
+                  { value: "", label: "All fields" },
+                  ...fields.map((f) => ({ value: f.key, label: f.name })),
+                ]}
+                className="w-36 h-9 text-xs"
+              />
+            </Tooltip>
           </div>
 
           <div className="flex items-center gap-2">
@@ -1605,6 +1648,8 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
             reminders={activeReminders}
             formatting={formatting}
             enrichedDataById={enrichedDataById}
+            searchQuery={debouncedSearch}
+            searchFieldKey={activeSearchFieldKey}
           />
         </div>
       )}

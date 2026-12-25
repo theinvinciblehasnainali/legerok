@@ -64,6 +64,10 @@ interface RecordsTableProps {
   formatting: Map<string, RecordFormat>;
   /** Optional pre-parsed & formula-enriched row data keyed by record id. */
   enrichedDataById?: Map<string, RecordData>;
+  /** Active search query used to highlight matched substrings in visible cells. */
+  searchQuery?: string;
+  /** Optional field key limiting highlight (and search) to a single column. */
+  searchFieldKey?: string;
 }
 
 const VIRTUALIZE_THRESHOLD = 100;
@@ -114,7 +118,37 @@ function ReminderBadges({ rules }: { rules: ReminderRule[] }) {
   );
 }
 
-function renderReadOnlyCell(field: Field, data: RecordData) {
+function highlightMatch(text: string, query: string): React.ReactNode {
+  if (!query) return text;
+  const lowerText = text.toLowerCase();
+  let matchIdx = lowerText.indexOf(query);
+  if (matchIdx === -1) return text;
+
+  const parts: React.ReactNode[] = [];
+  let cursor = 0;
+  let key = 0;
+  while (matchIdx !== -1) {
+    if (matchIdx > cursor) {
+      parts.push(text.slice(cursor, matchIdx));
+    }
+    parts.push(
+      <mark
+        key={key++}
+        className="rounded-xs bg-primary/25 text-foreground px-0.5"
+      >
+        {text.slice(matchIdx, matchIdx + query.length)}
+      </mark>
+    );
+    cursor = matchIdx + query.length;
+    matchIdx = lowerText.indexOf(query, cursor);
+  }
+  if (cursor < text.length) {
+    parts.push(text.slice(cursor));
+  }
+  return parts;
+}
+
+function renderReadOnlyCell(field: Field, data: RecordData, query: string) {
   const val = data[field.key];
   if (val === undefined || val === null || val === "") {
     return <span className="text-muted-foreground/50">—</span>;
@@ -135,7 +169,7 @@ function renderReadOnlyCell(field: Field, data: RecordData) {
   if (field.type === "single_select") {
     return (
       <span className="inline-flex px-2.5 py-0.5 rounded-full text-xs bg-secondary text-secondary-foreground font-medium">
-        {String(val)}
+        {highlightMatch(String(val), query)}
       </span>
     );
   }
@@ -151,7 +185,7 @@ function renderReadOnlyCell(field: Field, data: RecordData) {
             key={tag}
             className="inline-flex px-2 py-0.5 rounded-full text-xs bg-secondary text-secondary-foreground"
           >
-            {tag}
+            {highlightMatch(tag, query)}
           </span>
         ))}
       </div>
@@ -165,7 +199,7 @@ function renderReadOnlyCell(field: Field, data: RecordData) {
         onClick={(e) => e.stopPropagation()}
         className="text-primary underline underline-offset-2 truncate max-w-[220px] inline-block"
       >
-        {String(val)}
+        {highlightMatch(String(val), query)}
       </a>
     );
   }
@@ -179,7 +213,7 @@ function renderReadOnlyCell(field: Field, data: RecordData) {
         onClick={(e) => e.stopPropagation()}
         className="text-primary underline underline-offset-2 truncate max-w-[220px] inline-block"
       >
-        {String(val)}
+        {highlightMatch(String(val), query)}
       </a>
     );
   }
@@ -198,7 +232,9 @@ function renderReadOnlyCell(field: Field, data: RecordData) {
     }
     if (typeof val === "string" && val.startsWith("#ERR:")) {
       return (
-        <span className="text-xs font-mono text-destructive">{val}</span>
+        <span className="text-xs font-mono text-destructive">
+          {highlightMatch(val, query)}
+        </span>
       );
     }
     if (typeof val === "number" && !Number.isNaN(val)) {
@@ -212,13 +248,13 @@ function renderReadOnlyCell(field: Field, data: RecordData) {
           : val.toLocaleString(undefined, { maximumFractionDigits: 5 });
       return (
         <span className="line-clamp-2 max-w-[260px] break-words font-mono text-xs tabular-nums">
-          {formatted}
+          {highlightMatch(formatted, query)}
         </span>
       );
     }
     return (
       <span className="line-clamp-2 max-w-[260px] break-words font-mono text-xs">
-        {String(val)}
+        {highlightMatch(String(val), query)}
       </span>
     );
   }
@@ -234,14 +270,14 @@ function renderReadOnlyCell(field: Field, data: RecordData) {
         : val.toLocaleString(undefined, { maximumFractionDigits: 5 });
     return (
       <span className="line-clamp-2 max-w-[260px] break-words tabular-nums">
-        {formatted}
+        {highlightMatch(formatted, query)}
       </span>
     );
   }
 
   return (
     <span className="line-clamp-2 max-w-[260px] break-words">
-      {String(val)}
+      {highlightMatch(String(val), query)}
     </span>
   );
 }
@@ -318,7 +354,10 @@ export function RecordsTable({
   reminders,
   formatting,
   enrichedDataById,
+  searchQuery = "",
+  searchFieldKey = "",
 }: RecordsTableProps) {
+  const normalizedSearch = searchQuery.trim().toLowerCase();
   const [colWidths, setColWidths] = useState<Record<string, number>>(() =>
     readColWidths(boardId)
   );
@@ -946,7 +985,14 @@ export function RecordsTable({
                             />
                           </div>
                         ) : (
-                          renderReadOnlyCell(field, data)
+                          renderReadOnlyCell(
+                            field,
+                            data,
+                            normalizedSearch &&
+                              (!searchFieldKey || searchFieldKey === field.key)
+                              ? normalizedSearch
+                              : ""
+                          )
                         )}
                         {badges.length > 0 && <ReminderBadges rules={badges} />}
                       </td>
