@@ -275,6 +275,41 @@ function excelSerialToIso(
   return { iso: datePart, kind: "date" };
 }
 
+function isValidEmailValue(raw: string): boolean {
+  const s = raw.trim();
+  if (!s || /\s/.test(s) || s.endsWith(".")) return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s);
+}
+
+function isValidUrlValue(raw: string): boolean {
+  const s = raw.trim();
+  if (!/^https?:\/\/\S+$/i.test(s)) return false;
+  try {
+    const u = new URL(s);
+    return u.protocol === "http:" || u.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function tryParseExcelSerial(
+  raw: unknown
+): { iso: string; kind: "date" | "datetime" } | null {
+  let num: number | null = null;
+  if (typeof raw === "number") {
+    num = raw;
+  } else if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (/^\d{4,5}(\.\d+)?$/.test(trimmed)) {
+      num = Number(trimmed);
+    }
+  }
+  if (num === null || !Number.isFinite(num) || num <= 1000 || num >= 100000) {
+    return null;
+  }
+  return excelSerialToIso(num);
+}
+
 function detectColumnType(values: unknown[]): {
   type: FieldType;
   options?: FieldOptions;
@@ -285,11 +320,9 @@ function detectColumnType(values: unknown[]): {
 
   if (nonEmpty.length === 0) return { type: "text" };
 
-  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  if (nonEmpty.every((v) => emailRegex.test(v))) return { type: "email" };
+  if (nonEmpty.every((v) => isValidEmailValue(v))) return { type: "email" };
 
-  const urlRegex = /^https?:\/\/.+/i;
-  if (nonEmpty.every((v) => urlRegex.test(v))) return { type: "url" };
+  if (nonEmpty.every((v) => isValidUrlValue(v))) return { type: "url" };
 
   const boolWords = new Set(["true", "false", "yes", "no", "0", "1"]);
   if (nonEmpty.every((v) => boolWords.has(v.toLowerCase()))) {
@@ -570,49 +603,92 @@ export async function parseSpreadsheetFile(
   return { ...parsed, rawBuffer: buffer };
 }
 
-export function coerceCellValue(
+export interface ImportValidationColumnSummary {
+  label: string;
+  type: FieldType;
+  count: number;
+  samples: string[];
+}
+
+export interface ImportValidationSummary {
+  totalInvalidRows: number;
+  invalidRowIndices: Set<number>;
+  byColumn: ImportValidationColumnSummary[];
+}
+
+const VALID_BOOL_WORDS = new Set(["true", "false", "yes", "no", "0", "1"]);
+
+export function validateAndCoerceCell(
   raw: unknown,
   type: FieldType,
   options?: FieldOptions
-): RecordData[string] {
-  if (type === "formula") return "";
+): { value: RecordData[string]; invalid: boolean } {
+  if (type === "formula") return { value: "", invalid: false };
   if (raw === null || raw === undefined) {
-    return type === "multi_select" ? [] : type === "checkbox" ? false : "";
+    return {
+      value: type === "multi_select" ? [] : type === "checkbox" ? false : "",
+      invalid: false,
+    };
   }
   const str = String(raw).trim();
   if (str === "") {
-    return type === "multi_select" ? [] : type === "checkbox" ? false : "";
+    return {
+      value: type === "multi_select" ? [] : type === "checkbox" ? false : "",
+      invalid: false,
+    };
   }
 
   switch (type) {
     case "number": {
-      const n =
-        typeof raw === "number"
-          ? raw
-          : parseFormattedNumber(str);
-      if (n === null || Number.isNaN(n)) return null;
-      return options?.decimals !== undefined
-        ? Number(n.toFixed(options.decimals))
-        : n;
+      const n = typeof raw === "number" ? raw : parseFormattedNumber(str);
+      if (n === null || Number.isNaN(n)) return { value: null, invalid: true };
+      return {
+        value:
+          options?.decimals !== undefined
+            ? Number(n.toFixed(options.decimals))
+            : n,
+        invalid: false,
+      };
     }
     case "date": {
-      if (typeof raw === "number" && raw > 1000 && raw < 100000) {
-        const converted = excelSerialToIso(raw);
-        if (converted) return converted.iso.slice(0, 10);
-      }
+      const serial = tryParseExcelSerial(raw);
+      if (serial) return { value: serial.iso.slice(0, 10), invalid: false };
       const parsed = parseFlexibleDate(str);
-      return parsed ? parsed.iso.slice(0, 10) : str;
+      if (parsed) return { value: parsed.iso.slice(0, 10), invalid: false };
+      return { value: "", invalid: true };
     }
     case "datetime": {
-      if (typeof raw === "number" && raw > 1000 && raw < 100000) {
-        const converted = excelSerialToIso(raw);
-        if (converted) return converted.iso;
-      }
+      const serial = tryParseExcelSerial(raw);
+      if (serial) return { value: serial.iso, invalid: false };
       const parsed = parseFlexibleDate(str);
-      return parsed ? parsed.iso : str;
+      if (parsed) return { value: parsed.iso, invalid: false };
+      return { value: "", invalid: true };
     }
-    case "checkbox":
-      return ["true", "yes", "1"].includes(str.toLowerCase());
+    case "email":
+      return isValidEmailValue(str)
+        ? { value: str, invalid: false }
+        : { value: "", invalid: true };
+    case "url":
+      return isValidUrlValue(str)
+        ? { value: str, invalid: false }
+        : { value: "", invalid: true };
+    case "single_select": {
+      const choices = options?.choices ?? [];
+      if (choices.length > 0 && !choices.includes(str)) {
+        return { value: "", invalid: true };
+      }
+      return { value: str, invalid: false };
+    }
+    case "checkbox": {
+      const lower = str.toLowerCase();
+      if (!VALID_BOOL_WORDS.has(lower)) {
+        return { value: false, invalid: true };
+      }
+      return {
+        value: lower === "true" || lower === "yes" || lower === "1",
+        invalid: false,
+      };
+    }
     case "multi_select": {
       const known = options?.choices ?? [];
       if (known.some((c) => c.includes(","))) {
@@ -628,14 +704,70 @@ export function coerceCellValue(
           .split(/[;,]+/)
           .map((s) => s.trim())
           .filter(Boolean);
-        return Array.from(new Set([...matched, ...extras]));
+        return {
+          value: Array.from(new Set([...matched, ...extras])),
+          invalid: false,
+        };
       }
-      return str
-        .split(/[;,]+/)
-        .map((s) => s.trim())
-        .filter(Boolean);
+      return {
+        value: str
+          .split(/[;,]+/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+        invalid: false,
+      };
     }
     default:
-      return str;
+      return { value: str, invalid: false };
   }
+}
+
+export function coerceCellValue(
+  raw: unknown,
+  type: FieldType,
+  options?: FieldOptions
+): RecordData[string] {
+  return validateAndCoerceCell(raw, type, options).value;
+}
+
+export function summarizeImportValidation(
+  rows: unknown[][],
+  mappings: {
+    colIndex: number;
+    label: string;
+    type: FieldType;
+    options?: FieldOptions;
+  }[]
+): ImportValidationSummary {
+  const invalidRowIndices = new Set<number>();
+  const byColumn: ImportValidationColumnSummary[] = [];
+
+  for (const m of mappings) {
+    if (m.type === "formula" || m.type === "text" || m.type === "long_text" || m.type === "phone" || m.type === "multi_select") {
+      continue;
+    }
+    let count = 0;
+    const samples: string[] = [];
+    for (let r = 0; r < rows.length; r++) {
+      const raw = rows[r]?.[m.colIndex];
+      const res = validateAndCoerceCell(raw, m.type, m.options);
+      if (res.invalid) {
+        count++;
+        invalidRowIndices.add(r);
+        const s = String(raw ?? "").trim();
+        if (samples.length < 3 && s && !samples.includes(s)) {
+          samples.push(s.length > 32 ? `${s.slice(0, 32)}…` : s);
+        }
+      }
+    }
+    if (count > 0) {
+      byColumn.push({ label: m.label, type: m.type, count, samples });
+    }
+  }
+
+  return {
+    totalInvalidRows: invalidRowIndices.size,
+    invalidRowIndices,
+    byColumn,
+  };
 }

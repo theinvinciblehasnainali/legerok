@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Board, Field, FieldType, RecordData } from "@/types";
 import { createBoard, getBoards, saveBoardViewState } from "@/lib/boards";
 import { createField, getFields, parseFieldOptions } from "@/lib/fields";
@@ -24,6 +24,7 @@ import {
   findRoundTripWarnings,
   parseSpreadsheetFile,
   parseWorkbookSheet,
+  summarizeImportValidation,
   type DetectedColumn,
   type ParsedSpreadsheet,
 } from "@/lib/spreadsheet";
@@ -99,6 +100,7 @@ export function ImportBoardModal({
   const [targetBoardId, setTargetBoardId] = useState("");
   const [targetFields, setTargetFields] = useState<Field[]>([]);
   const [checkRulesOnAppend, setCheckRulesOnAppend] = useState(true);
+  const [invalidCellMode, setInvalidCellMode] = useState<"clear" | "skip">("clear");
   const [isDragging, setIsDragging] = useState(false);
 
   const [importing, setImporting] = useState(false);
@@ -146,6 +148,7 @@ export function ImportBoardModal({
     setScanSkippedForSize(false);
     setImportProgress(null);
     setTargetMode("new");
+    setInvalidCellMode("clear");
     setIsDragging(false);
   }
 
@@ -422,7 +425,14 @@ export function ImportBoardModal({
       setImporting(true);
       try {
         const fieldById = new Map(targetFields.map((f) => [f.id, f]));
-        const recordsToInsert: RecordData[] = parsed.rawRows.map((row) => {
+        const skipIndices =
+          invalidCellMode === "skip"
+            ? importValidation.invalidRowIndices
+            : new Set<number>();
+        const recordsToInsert: RecordData[] = [];
+        for (let r = 0; r < parsed.rawRows.length; r++) {
+          if (skipIndices.has(r)) continue;
+          const row = parsed.rawRows[r];
           const data: RecordData = {};
           for (const col of mapped) {
             const target = fieldById.get(col.targetFieldId!);
@@ -433,8 +443,8 @@ export function ImportBoardModal({
               parseFieldOptions(target.options)
             );
           }
-          return data;
-        });
+          recordsToInsert.push(data);
+        }
 
         if (checkRulesOnAppend) {
           const [existingRecords, boardRules] = await Promise.all([
@@ -524,18 +534,23 @@ export function ImportBoardModal({
       for (const col of included) {
         let options = col.options ? { ...col.options } : null;
         if (
-          (col.fieldType === "single_select" ||
-            col.fieldType === "multi_select") &&
-          (!options?.choices || options.choices.length === 0)
+          col.fieldType === "single_select" ||
+          col.fieldType === "multi_select"
         ) {
-          const unique = Array.from(
-            new Set(
-              parsed.rawRows
-                .map((r) => String(r[col.index] ?? "").trim())
-                .filter(Boolean)
-            )
-          ).slice(0, 50);
-          options = { ...options, choices: unique };
+          if (!options?.choices || options.choices.length === 0) {
+            const unique = Array.from(
+              new Set(
+                parsed.rawRows
+                  .map((r) => String(r[col.index] ?? "").trim())
+                  .filter(Boolean)
+              )
+            ).slice(0, 50);
+            options = { ...options, choices: unique };
+          }
+        } else if (options && "choices" in options) {
+          // Strip leftover select choices only on save when final type isn't a select.
+          const { choices: _removedChoices, ...restOptions } = options;
+          options = Object.keys(restOptions).length > 0 ? restOptions : null;
         }
 
         const field = await createField(board.id, {
@@ -548,18 +563,25 @@ export function ImportBoardModal({
         createdFields.push({ col, field });
       }
 
-      const recordsToInsert: RecordData[] = parsed.rawRows.map((row) => {
+      const skipIndices =
+        invalidCellMode === "skip"
+          ? importValidation.invalidRowIndices
+          : new Set<number>();
+      const recordsToInsert: RecordData[] = [];
+      for (let r = 0; r < parsed.rawRows.length; r++) {
+        if (skipIndices.has(r)) continue;
+        const row = parsed.rawRows[r];
         const data: RecordData = {};
         for (const { col, field } of createdFields) {
           if (field.type === "formula" || col.options?.formula) continue;
           data[field.key] = coerceCellValue(
             row[col.index],
             field.type,
-            col.options
+            parseFieldOptions(field.options)
           );
         }
-        return data;
-      });
+        recordsToInsert.push(data);
+      }
 
       if (recordsToInsert.length > 0) {
         await bulkCreateRecords(board.id, recordsToInsert, (done, total) => {
@@ -634,6 +656,43 @@ export function ImportBoardModal({
     parsed?.kind === "spreadsheet" && targetMode === "new"
       ? findRoundTripWarnings(parsed.matchedMeta, columns)
       : { missingColumns: [], affectedRules: [] };
+
+  const importValidation = useMemo(() => {
+    if (!parsed || parsed.kind !== "spreadsheet") {
+      return {
+        totalInvalidRows: 0,
+        invalidRowIndices: new Set<number>(),
+        byColumn: [],
+      };
+    }
+    if (targetMode === "existing") {
+      const fieldById = new Map(targetFields.map((f) => [f.id, f]));
+      const mappings = columns
+        .filter((c) => c.targetFieldId && c.targetFieldId !== "__skip")
+        .flatMap((c) => {
+          const target = fieldById.get(c.targetFieldId!);
+          if (!target) return [];
+          return [
+            {
+              colIndex: c.index,
+              label: target.name,
+              type: target.type,
+              options: parseFieldOptions(target.options),
+            },
+          ];
+        });
+      return summarizeImportValidation(parsed.rawRows, mappings);
+    }
+    const mappings = columns
+      .filter((c) => c.include && c.fieldName.trim())
+      .map((c) => ({
+        colIndex: c.index,
+        label: c.fieldName.trim(),
+        type: c.fieldType,
+        options: c.options,
+      }));
+    return summarizeImportValidation(parsed.rawRows, mappings);
+  }, [parsed, targetMode, targetFields, columns]);
 
   return (
     <Modal
@@ -954,6 +1013,52 @@ export function ImportBoardModal({
                   </div>
                 )}
               </div>
+
+              {importValidation.byColumn.length > 0 && (
+                <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 space-y-2 text-xs text-amber-800 dark:text-amber-300">
+                  <div className="flex items-start gap-2.5">
+                    <AlertTriangle className="size-4 shrink-0 mt-0.5" />
+                    <div className="space-y-1 flex-1 min-w-0">
+                      <p className="font-medium">
+                        Type mismatches found in{" "}
+                        {importValidation.totalInvalidRows.toLocaleString()}{" "}
+                        {importValidation.totalInvalidRows === 1 ? "row" : "rows"}
+                      </p>
+                      <ul className="space-y-0.5 opacity-90">
+                        {importValidation.byColumn.map((item) => (
+                          <li key={`${item.label}-${item.type}`} className="truncate">
+                            <span className="font-medium">{item.label}</span> (
+                            {item.type}): {item.count.toLocaleString()} invalid
+                            {item.samples.length > 0
+                              ? ` — e.g. ${item.samples.map((s) => `"${s}"`).join(", ")}`
+                              : ""}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 pt-1 pl-6">
+                    <span className="opacity-80">On invalid value:</span>
+                    <Select
+                      value={invalidCellMode}
+                      onValueChange={(v) =>
+                        setInvalidCellMode(v as "clear" | "skip")
+                      }
+                      options={[
+                        {
+                          value: "clear",
+                          label: "Clear invalid cells (keep rows)",
+                        },
+                        {
+                          value: "skip",
+                          label: `Skip ${importValidation.totalInvalidRows.toLocaleString()} invalid ${importValidation.totalInvalidRows === 1 ? "row" : "rows"}`,
+                        },
+                      ]}
+                      className="h-8 text-xs w-64"
+                    />
+                  </div>
+                </div>
+              )}
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs text-muted-foreground">
