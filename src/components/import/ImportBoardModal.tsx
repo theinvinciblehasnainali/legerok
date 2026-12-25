@@ -41,10 +41,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Modal } from "@/components/ui/modal";
 import { Select } from "@/components/ui/select";
+import { Tooltip } from "@/components/ui/tooltip";
 import {
   AlertTriangle,
   FileSpreadsheet,
   Loader2,
+  Plus,
   Sparkles,
   Upload,
   X,
@@ -101,6 +103,7 @@ export function ImportBoardModal({
   const [targetFields, setTargetFields] = useState<Field[]>([]);
   const [checkRulesOnAppend, setCheckRulesOnAppend] = useState(true);
   const [invalidCellMode, setInvalidCellMode] = useState<"clear" | "skip">("clear");
+  const [newChoiceDrafts, setNewChoiceDrafts] = useState<Record<number, string>>({});
   const [isDragging, setIsDragging] = useState(false);
 
   const [importing, setImporting] = useState(false);
@@ -149,26 +152,92 @@ export function ImportBoardModal({
     setImportProgress(null);
     setTargetMode("new");
     setInvalidCellMode("clear");
+    setNewChoiceDrafts({});
     setIsDragging(false);
   }
 
   function applyExternalDropdowns(
     cols: DetectedColumn[],
-    ext: ExcelExternalMetadata | null
+    ext: ExcelExternalMetadata | null,
+    rawRows: unknown[][] = []
   ): DetectedColumn[] {
-    if (!ext || ext.dropdownsByColIndex.size === 0) return cols;
-    return cols.map((col) => {
-      const choices = ext.dropdownsByColIndex.get(col.excelColIndex ?? col.index);
-      if (!choices || choices.length === 0) return col;
-      const lower = choices.map((c) => c.toLowerCase());
-      if (
-        choices.length === 2 &&
-        lower.includes("yes") &&
-        lower.includes("no")
-      ) {
-        return { ...col, fieldType: "checkbox", options: undefined };
+    if (!ext) return cols;
+
+    // Group candidate choice values referenced by CF rules per column index.
+    const inferredByCol = new Map<number, string[]>();
+    for (const draft of ext.cfRules) {
+      for (const cond of draft.config.when.conditions) {
+        if (
+          (cond.operator === "equals" || cond.operator === "not_equals") &&
+          typeof cond.value === "string"
+        ) {
+          const v = cond.value.trim();
+          if (!v) continue;
+          const list = inferredByCol.get(draft.colIndex) ?? [];
+          if (!list.includes(v)) list.push(v);
+          inferredByCol.set(draft.colIndex, list);
+        }
       }
-      return { ...col, fieldType: "single_select", options: { choices } };
+    }
+
+    return cols.map((col) => {
+      const colKey = col.excelColIndex ?? col.index;
+      const defined = ext.dropdownsByColIndex.get(colKey) ?? [];
+      const inferred = inferredByCol.get(colKey) ?? [];
+
+      // If Excel defines a strict Yes/No dropdown, keep mapping it to Checkbox.
+      if (defined.length === 2) {
+        const lower = defined.map((c) => c.toLowerCase());
+        if (lower.includes("yes") && lower.includes("no")) {
+          return {
+            ...col,
+            fieldType: "checkbox",
+            options: undefined,
+            choiceSources: undefined,
+          };
+        }
+      }
+
+      const isSelect =
+        defined.length > 0 ||
+        col.fieldType === "single_select" ||
+        col.fieldType === "multi_select";
+      if (!isSelect) return col;
+
+      // Observe all unique cell values (not just the first 50 rows).
+      const observedSet = new Set<string>();
+      for (const row of rawRows) {
+        const v = String(row?.[col.index] ?? "").trim();
+        if (v) observedSet.add(v);
+        if (observedSet.size >= 50) break;
+      }
+      const observed = Array.from(observedSet);
+
+      // Combine in strict authority order: Defined -> Inferred -> Observed.
+      const combined: string[] = [];
+      const addUnique = (items: string[]) => {
+        for (const item of items) {
+          if (!combined.includes(item)) combined.push(item);
+        }
+      };
+      addUnique(defined);
+      addUnique(inferred);
+      addUnique(observed);
+
+      const finalChoices = combined.length > 0 ? combined : (col.options?.choices ?? []);
+      return {
+        ...col,
+        fieldType:
+          defined.length > 0 && col.fieldType !== "multi_select"
+            ? "single_select"
+            : col.fieldType,
+        options: { ...col.options, choices: finalChoices },
+        choiceSources: {
+          defined: defined.length > 0 ? defined : undefined,
+          inferred: inferred.length > 0 ? inferred : undefined,
+          observed: observed.length > 0 ? observed : undefined,
+        },
+      };
     });
   }
 
@@ -176,7 +245,8 @@ export function ImportBoardModal({
     source: ArrayBuffer | File,
     name: string,
     sheetName: string,
-    sheetJsWorkbook?: typeof parsed extends null ? undefined : NonNullable<typeof parsed>["workbook"]
+    sheetJsWorkbook?: typeof parsed extends null ? undefined : NonNullable<typeof parsed>["workbook"],
+    rowsForObserved: unknown[][] = []
   ) {
     const seq = ++scanSeqRef.current;
     setScanningExternal(true);
@@ -186,7 +256,9 @@ export function ImportBoardModal({
         if (scanSeqRef.current !== seq) return;
         setExternalMeta(extMeta);
         setImportExternalCfRules(extMeta.cfRules.length > 0);
-        setColumns((prev) => applyExternalDropdowns(prev, extMeta));
+        setColumns((prev) =>
+          applyExternalDropdowns(prev, extMeta, rowsForObserved)
+        );
       })
       .catch((err) => {
         if (scanSeqRef.current !== seq) return;
@@ -235,7 +307,8 @@ export function ImportBoardModal({
             result.rawBuffer ?? file,
             file.name,
             result.selectedSheet,
-            result.workbook
+            result.workbook,
+            result.rawRows
           );
         }
       } else {
@@ -300,7 +373,8 @@ export function ImportBoardModal({
             (parsed.rawBuffer ?? selectedFile)!,
             fileName,
             next.selectedSheet,
-            next.workbook
+            next.workbook,
+            next.rawRows
           );
         }
       } else {
@@ -325,7 +399,7 @@ export function ImportBoardModal({
         nextIndex
       );
       setParsed(next);
-      setColumns(applyExternalDropdowns(next.columns, externalMeta));
+      setColumns(applyExternalDropdowns(next.columns, externalMeta, next.rawRows));
       setRestoreMetaRules(Boolean(next.matchedMeta));
     } catch (err) {
       notify.error(
@@ -858,7 +932,8 @@ export function ImportBoardModal({
                             source,
                             fileName,
                             parsed.selectedSheet,
-                            parsed.workbook
+                            parsed.workbook,
+                            parsed.rawRows
                           );
                         }
                       }}
@@ -1092,70 +1167,179 @@ export function ImportBoardModal({
                 <div className="border rounded-xl divide-y max-h-72 overflow-y-auto">
                   {columns.map((col, idx) => {
                     const sampleStr = col.sampleValue ?? "";
+                    const isSelectCol =
+                      targetMode === "new" &&
+                      col.include &&
+                      (col.fieldType === "single_select" ||
+                        col.fieldType === "multi_select");
+                    const colChoices = col.options?.choices ?? [];
+                    const definedSet = new Set(col.choiceSources?.defined ?? []);
+                    const inferredSet = new Set(col.choiceSources?.inferred ?? []);
+                    const draftChoice = newChoiceDrafts[col.index] ?? "";
+
                     return (
-                      <div
-                        key={col.index}
-                        className="flex items-center gap-3 p-2.5 text-sm"
-                      >
-                        {targetMode === "new" && (
-                          <Checkbox
-                            checked={col.include}
-                            onChange={(e) =>
-                              updateColumn(idx, { include: e.target.checked })
-                            }
-                          />
-                        )}
-                        <div className="flex-1 min-w-0">
-                          {targetMode === "new" ? (
-                            <Input
-                              value={col.fieldName}
-                              disabled={!col.include}
+                      <div key={col.index} className="p-2.5 text-sm space-y-2">
+                        <div className="flex items-center gap-3">
+                          {targetMode === "new" && (
+                            <Checkbox
+                              checked={col.include}
                               onChange={(e) =>
-                                updateColumn(idx, { fieldName: e.target.value })
+                                updateColumn(idx, { include: e.target.checked })
                               }
-                              className="h-8"
+                            />
+                          )}
+                          <div className="flex-1 min-w-0">
+                            {targetMode === "new" ? (
+                              <Input
+                                value={col.fieldName}
+                                disabled={!col.include}
+                                onChange={(e) =>
+                                  updateColumn(idx, { fieldName: e.target.value })
+                                }
+                                className="h-8"
+                              />
+                            ) : (
+                              <p className="font-medium truncate text-sm">
+                                {col.header}
+                              </p>
+                            )}
+                            {sampleStr && (
+                              <p className="text-[11px] text-muted-foreground truncate mt-0.5">
+                                Sample: {sampleStr}
+                              </p>
+                            )}
+                          </div>
+                          {targetMode === "new" ? (
+                            <Select
+                              className="w-44 shrink-0"
+                              value={col.fieldType}
+                              disabled={!col.include}
+                              onValueChange={(next) =>
+                                updateColumn(idx, { fieldType: next as FieldType })
+                              }
+                              options={IMPORT_TYPES}
                             />
                           ) : (
-                            <p className="font-medium truncate text-sm">
-                              {col.header}
-                            </p>
-                          )}
-                          {sampleStr && (
-                            <p className="text-[11px] text-muted-foreground truncate mt-0.5">
-                              Sample: {sampleStr}
-                            </p>
+                            <Select
+                              className="w-48 shrink-0"
+                              value={col.targetFieldId ?? "__skip"}
+                              onValueChange={(next) =>
+                                updateColumn(idx, {
+                                  targetFieldId: next,
+                                  include: next !== "__skip",
+                                })
+                              }
+                              options={[
+                                { value: "__skip", label: "— Skip column —" },
+                                ...targetFields
+                                  .filter((f) => f.type !== "formula")
+                                  .map((f) => ({
+                                    value: f.id,
+                                    label: `${f.name} (${f.type})`,
+                                  })),
+                              ]}
+                            />
                           )}
                         </div>
-                        {targetMode === "new" ? (
-                          <Select
-                            className="w-44 shrink-0"
-                            value={col.fieldType}
-                            disabled={!col.include}
-                            onValueChange={(next) =>
-                              updateColumn(idx, { fieldType: next as FieldType })
-                            }
-                            options={IMPORT_TYPES}
-                          />
-                        ) : (
-                          <Select
-                            className="w-48 shrink-0"
-                            value={col.targetFieldId ?? "__skip"}
-                            onValueChange={(next) =>
-                              updateColumn(idx, {
-                                targetFieldId: next,
-                                include: next !== "__skip",
-                              })
-                            }
-                            options={[
-                              { value: "__skip", label: "— Skip column —" },
-                              ...targetFields
-                                .filter((f) => f.type !== "formula")
-                                .map((f) => ({
-                                  value: f.id,
-                                  label: `${f.name} (${f.type})`,
-                                })),
-                            ]}
-                          />
+
+                        {isSelectCol && (
+                          <div className="pl-7 space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {colChoices.map((choice) => {
+                                const origin = definedSet.has(choice)
+                                  ? "Defined in Excel dropdown"
+                                  : inferredSet.has(choice)
+                                    ? "Inferred from Excel formatting rule"
+                                    : col.choiceSources?.observed?.includes(choice)
+                                      ? "Observed in sheet cells"
+                                      : "Added manually";
+                                const isInferredOnly =
+                                  !definedSet.has(choice) && inferredSet.has(choice);
+                                return (
+                                  <Tooltip key={choice} content={origin} side="top">
+                                    <span
+                                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] border ${
+                                        isInferredOnly
+                                          ? "border-dashed border-amber-500/50 bg-amber-500/10 text-foreground"
+                                          : "border-border bg-muted/50 text-foreground"
+                                      }`}
+                                    >
+                                      <span>{choice}</span>
+                                      <button
+                                        type="button"
+                                        aria-label={`Remove choice ${choice}`}
+                                        onClick={() =>
+                                          updateColumn(idx, {
+                                            options: {
+                                              ...col.options,
+                                              choices: colChoices.filter(
+                                                (c) => c !== choice
+                                              ),
+                                            },
+                                          })
+                                        }
+                                        className="text-muted-foreground hover:text-foreground"
+                                      >
+                                        <X className="size-2.5" />
+                                      </button>
+                                    </span>
+                                  </Tooltip>
+                                );
+                              })}
+                              <div className="inline-flex items-center gap-1">
+                                <Input
+                                  placeholder="Add choice..."
+                                  value={draftChoice}
+                                  onChange={(e) =>
+                                    setNewChoiceDrafts((prev) => ({
+                                      ...prev,
+                                      [col.index]: e.target.value,
+                                    }))
+                                  }
+                                  onKeyDown={(e) => {
+                                    if (e.key !== "Enter") return;
+                                    e.preventDefault();
+                                    const val = draftChoice.trim();
+                                    if (!val || colChoices.includes(val)) return;
+                                    updateColumn(idx, {
+                                      options: {
+                                        ...col.options,
+                                        choices: [...colChoices, val],
+                                      },
+                                    });
+                                    setNewChoiceDrafts((prev) => ({
+                                      ...prev,
+                                      [col.index]: "",
+                                    }));
+                                  }}
+                                  className="h-6 w-28 text-[11px] px-2"
+                                />
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-xs"
+                                  tooltip="Add choice"
+                                  disabled={!draftChoice.trim()}
+                                  onClick={() => {
+                                    const val = draftChoice.trim();
+                                    if (!val || colChoices.includes(val)) return;
+                                    updateColumn(idx, {
+                                      options: {
+                                        ...col.options,
+                                        choices: [...colChoices, val],
+                                      },
+                                    });
+                                    setNewChoiceDrafts((prev) => ({
+                                      ...prev,
+                                      [col.index]: "",
+                                    }));
+                                  }}
+                                >
+                                  <Plus className="size-3" />
+                                </Button>
+                              </div>
+                            </div>
+                          </div>
                         )}
                       </div>
                     );

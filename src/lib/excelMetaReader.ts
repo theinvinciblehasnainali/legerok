@@ -301,21 +301,50 @@ function resolveSheetXmlPath(
     : null;
 }
 
+function parseDefinedNames(wbXml: string | null): Map<string, string> {
+  const names = new Map<string, string>();
+  if (!wbXml) return names;
+  const doc = new DOMParser().parseFromString(wbXml, "application/xml");
+  for (const el of elementsByLocalName(doc, "definedName")) {
+    const name = el.getAttribute("name")?.trim();
+    const formula = el.textContent?.trim();
+    if (name && formula) {
+      names.set(name.toLowerCase(), formula);
+    }
+  }
+  return names;
+}
+
 function parseListValidationChoices(
   formula: string | undefined,
-  sheetJsWorkbook?: XLSX.WorkBook
+  sheetJsWorkbook?: XLSX.WorkBook,
+  definedNames?: Map<string, string>,
+  visited = new Set<string>()
 ): string[] | null {
   if (!formula) return null;
-  const trimmed = formula.trim();
+  const trimmed = formula.trim().replace(/^=/, "").trim();
+  if (!trimmed) return null;
 
-  // Inline list: "Opt1,Opt2,Opt3"
+  // Inline list: "Opt1,Opt2,Opt3" (with or without leading =)
   if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
-    const inner = trimmed.slice(1, -1);
+    const inner = trimmed.slice(1, -1).replace(/""/g, '"');
     const items = inner
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
     return items.length > 0 ? items : null;
+  }
+
+  // Named range lookup via xl/workbook.xml <definedNames>
+  const lower = trimmed.toLowerCase();
+  if (definedNames && definedNames.has(lower) && !visited.has(lower)) {
+    visited.add(lower);
+    return parseListValidationChoices(
+      definedNames.get(lower),
+      sheetJsWorkbook,
+      definedNames,
+      visited
+    );
   }
 
   // Range reference resolved using already-parsed SheetJS workbook
@@ -331,7 +360,7 @@ function parseListValidationChoices(
     const startCol = colLettersToZeroIndex(rangeMatch[2]);
     const startRow = Number(rangeMatch[3]) - 1;
     const endCol = colLettersToZeroIndex(rangeMatch[4]);
-    const endRow = Math.min(Number(rangeMatch[5]) - 1, startRow + 100);
+    const endRow = Math.min(Number(rangeMatch[5]) - 1, startRow + 500);
 
     const items: string[] = [];
     for (let r = startRow; r <= endRow; r++) {
@@ -349,6 +378,21 @@ function parseListValidationChoices(
   }
 
   return null;
+}
+
+function mergeDropdownChoices(
+  target: Map<number, string[]>,
+  colIndex: number,
+  choices: string[]
+) {
+  const existing = target.get(colIndex);
+  if (!existing) {
+    target.set(colIndex, [...choices]);
+    return;
+  }
+  for (const c of choices) {
+    if (!existing.includes(c)) existing.push(c);
+  }
 }
 
 /**
@@ -396,32 +440,52 @@ export async function extractExcelExternalMetadata(
   }
 
   // Extract only the lightweight metadata XML blocks (ignoring giant <sheetData>)
-  const dvMatch = sheetXml.match(
-    /<(?:[a-zA-Z0-9]+:)?dataValidations\b[^>]*>[\s\S]*?<\/(?:[a-zA-Z0-9]+:)?dataValidations>/
-  );
+  const dvMatches =
+    sheetXml.match(
+      /<(?:[a-zA-Z0-9]+:)?dataValidations\b[^>]*>[\s\S]*?<\/(?:[a-zA-Z0-9]+:)?dataValidations>/g
+    ) ?? [];
   const cfMatches =
     sheetXml.match(
       /<(?:[a-zA-Z0-9]+:)?conditionalFormatting\b[^>]*>[\s\S]*?<\/(?:[a-zA-Z0-9]+:)?conditionalFormatting>/g
     ) ?? [];
 
-  if (!dvMatch && cfMatches.length === 0) {
+  if (dvMatches.length === 0 && cfMatches.length === 0) {
     return { dropdownsByColIndex, cfRules, skippedCfCount };
   }
 
   const parser = new DOMParser();
+  const definedNames = parseDefinedNames(wbXml);
 
-  // 1. Data validation list dropdowns
-  if (dvMatch) {
-    const dvDoc = parser.parseFromString(dvMatch[0], "application/xml");
-    for (const dv of elementsByLocalName(dvDoc, "dataValidation")) {
-      if (dv.getAttribute("type") !== "list") continue;
-      const sqref = dv.getAttribute("sqref") ?? "";
-      const { startCol } = parseRefRangeCols(sqref);
-      if (dropdownsByColIndex.has(startCol)) continue;
-      const formula1 = directChildrenByLocalName(dv, "formula1")[0]?.textContent ?? undefined;
-      const choices = parseListValidationChoices(formula1, sheetJsWorkbook);
-      if (choices && choices.length > 0) {
-        dropdownsByColIndex.set(startCol, choices);
+  // 1. Data validation list dropdowns (standard + modern x14:dataValidations)
+  if (dvMatches.length > 0) {
+    for (const block of dvMatches) {
+      // Wrap with xmlns declarations for common OOXML prefixes in case the extracted
+      // fragment relies on namespace declarations from the root <worksheet> element.
+      const wrapped = `<root xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">${block}</root>`;
+      const dvDoc = parser.parseFromString(wrapped, "application/xml");
+      for (const dv of elementsByLocalName(dvDoc, "dataValidation")) {
+        if (dv.getAttribute("type") !== "list") continue;
+        // Standard uses sqref attribute; x14 uses nested <xm:sqref> element.
+        const sqref =
+          dv.getAttribute("sqref") ||
+          directChildrenByLocalName(dv, "sqref")[0]?.textContent?.trim() ||
+          "";
+        if (!sqref) continue;
+        const { startCol } = parseRefRangeCols(sqref);
+        // Standard uses <formula1>text</formula1>; x14 uses <x14:formula1><xm:f>text</xm:f></x14:formula1>.
+        const f1El = directChildrenByLocalName(dv, "formula1")[0];
+        const formula1 =
+          (f1El ? directChildrenByLocalName(f1El, "f")[0]?.textContent : undefined) ??
+          f1El?.textContent ??
+          undefined;
+        const choices = parseListValidationChoices(
+          formula1,
+          sheetJsWorkbook,
+          definedNames
+        );
+        if (choices && choices.length > 0) {
+          mergeDropdownChoices(dropdownsByColIndex, startCol, choices);
+        }
       }
     }
   }

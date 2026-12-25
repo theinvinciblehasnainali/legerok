@@ -154,6 +154,12 @@ export function exportBoardsWorkbook(
   });
 }
 
+export interface DetectedColumnChoiceSources {
+  defined?: string[];
+  inferred?: string[];
+  observed?: string[];
+}
+
 export interface DetectedColumn {
   index: number;
   excelColIndex?: number;
@@ -162,6 +168,7 @@ export interface DetectedColumn {
   fieldName: string;
   fieldType: FieldType;
   options?: FieldOptions;
+  choiceSources?: DetectedColumnChoiceSources;
   required?: boolean;
   preservedKey?: string;
   targetFieldId?: string;
@@ -533,6 +540,9 @@ export function parseWorkbookSheet(
         fieldName: header,
         fieldType: detected.type,
         options: detected.options,
+        choiceSources: detected.options?.choices
+          ? { observed: detected.options.choices }
+          : undefined,
         sampleValue,
       });
       return acc;
