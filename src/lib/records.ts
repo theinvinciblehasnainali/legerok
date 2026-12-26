@@ -91,11 +91,16 @@ export async function deleteRecord(id: string): Promise<void> {
   await db.execute("DELETE FROM records WHERE id = $1", [id]);
 }
 
+const BULK_ID_BATCH_SIZE = 200;
+
 export async function deleteRecords(ids: string[]): Promise<void> {
   if (ids.length === 0) return;
   const db = await getDb();
-  const placeholders = ids.map((_, i) => `$${i + 1}`).join(", ");
-  await db.execute(`DELETE FROM records WHERE id IN (${placeholders})`, ids);
+  for (let i = 0; i < ids.length; i += BULK_ID_BATCH_SIZE) {
+    const chunk = ids.slice(i, i + BULK_ID_BATCH_SIZE);
+    const placeholders = chunk.map((_, j) => `$${j + 1}`).join(", ");
+    await db.execute(`DELETE FROM records WHERE id IN (${placeholders})`, chunk);
+  }
 }
 
 export async function setRecordArchived(
@@ -118,11 +123,14 @@ export async function setRecordsArchived(
   const db = await getDb();
   const archivedAt = archived ? new Date().toISOString() : null;
   const now = new Date().toISOString();
-  const placeholders = ids.map((_, i) => `$${i + 3}`).join(", ");
-  await db.execute(
-    `UPDATE records SET archived_at = $1, updated_at = $2 WHERE id IN (${placeholders})`,
-    [archivedAt, now, ...ids]
-  );
+  for (let i = 0; i < ids.length; i += BULK_ID_BATCH_SIZE) {
+    const chunk = ids.slice(i, i + BULK_ID_BATCH_SIZE);
+    const placeholders = chunk.map((_, j) => `$${j + 3}`).join(", ");
+    await db.execute(
+      `UPDATE records SET archived_at = $1, updated_at = $2 WHERE id IN (${placeholders})`,
+      [archivedAt, now, ...chunk]
+    );
+  }
 }
 
 const BULK_INSERT_BATCH_SIZE = 100;

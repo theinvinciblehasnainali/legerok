@@ -43,6 +43,7 @@ import { RecordsTable, type SortState } from "@/components/records/RecordsTable"
 import { KanbanView } from "@/components/records/KanbanView";
 import { CalendarView } from "@/components/records/CalendarView";
 import { FormulaBuilderPanel } from "@/components/records/FormulaBuilderPanel";
+import { FindDuplicatesModal } from "@/components/records/FindDuplicatesModal";
 import { ConditionBuilder } from "@/components/rules/ConditionBuilder";
 import { RulesModal } from "@/components/rules/RulesModal";
 import { evaluateGroup, getConditionFields } from "@/lib/rules/conditions";
@@ -64,6 +65,7 @@ import {
   Check,
   Columns3,
   Copy,
+  CopyCheck,
   Download,
   Filter,
   FunctionSquare,
@@ -180,6 +182,7 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
   );
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [confirmClearFilters, setConfirmClearFilters] = useState(false);
+  const [findDuplicatesOpen, setFindDuplicatesOpen] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
   const [redoStack, setRedoStack] = useState<UndoEntry[]>([]);
@@ -1206,6 +1209,18 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
             )}
           </Button>
 
+          {fields.length > 0 && activeRecordsList.length > 1 && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setFindDuplicatesOpen(true)}
+            >
+              <CopyCheck className="size-4" />
+              Duplicates
+            </Button>
+          )}
+
           {fields.length > 0 && records.length > 0 && (
             <Button
               type="button"
@@ -1876,6 +1891,18 @@ export function BoardView({ boardId, onBoardsChanged }: BoardViewProps) {
           setConfirmClearFilters(false);
         }}
         onCancel={() => setConfirmClearFilters(false)}
+      />
+
+      <FindDuplicatesModal
+        open={findDuplicatesOpen}
+        onClose={() => setFindDuplicatesOpen(false)}
+        fields={fields}
+        records={records}
+        rules={rules}
+        onCleaned={async () => {
+          setSelectedRecordIds(new Set());
+          await loadAll();
+        }}
       />
 
       {(() => {
