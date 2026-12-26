@@ -1,4 +1,5 @@
 import { getDb } from "./db";
+import { stripKeyFromBoardRecords } from "./orphanedKeys";
 import type { Field, FieldOptions, FieldType } from "@/types";
 import { v4 as uuidv4 } from "uuid";
 
@@ -113,7 +114,13 @@ export async function updateField(
 
 export async function deleteField(id: string): Promise<void> {
   const db = await getDb();
+  const rows = await db.select<Field[]>("SELECT * FROM fields WHERE id = $1", [id]);
+  const existing = rows[0];
   await db.execute("DELETE FROM fields WHERE id = $1", [id]);
+  // Prevent orphaned keys from accumulating inside records.data after column deletion.
+  if (existing) {
+    await stripKeyFromBoardRecords(existing.board_id, existing.key);
+  }
 }
 
 export async function reorderFields(boardId: string, orderedIds: string[]): Promise<void> {
