@@ -216,23 +216,114 @@ function parseFormattedNumber(raw: string): number | null {
   return negative ? -n : n;
 }
 
+const MONTH_INDEX: Record<string, number> = {
+  jan: 0,
+  january: 0,
+  feb: 1,
+  february: 1,
+  mar: 2,
+  march: 2,
+  apr: 3,
+  april: 3,
+  may: 4,
+  jun: 5,
+  june: 5,
+  jul: 6,
+  july: 6,
+  aug: 7,
+  august: 7,
+  sep: 8,
+  sept: 8,
+  september: 8,
+  oct: 9,
+  october: 9,
+  nov: 10,
+  november: 10,
+  dec: 11,
+  december: 11,
+};
+
+const MONTH_NAME_PATTERN =
+  "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
+
+const NAMED_DAY_FIRST_YEAR = new RegExp(
+  `^(\\d{1,2})[\\s/-]+${MONTH_NAME_PATTERN},?[\\s/-]+(\\d{2}|\\d{4})$`,
+  "i"
+);
+const NAMED_MONTH_FIRST_YEAR = new RegExp(
+  `^${MONTH_NAME_PATTERN}[\\s/-]+(\\d{1,2}),?[\\s/-]+(\\d{2}|\\d{4})$`,
+  "i"
+);
+const NAMED_DAY_FIRST_NO_YEAR = new RegExp(
+  `^(\\d{1,2})[\\s/-]+${MONTH_NAME_PATTERN}$`,
+  "i"
+);
+const NAMED_MONTH_FIRST_NO_YEAR = new RegExp(
+  `^${MONTH_NAME_PATTERN}[\\s/-]+(\\d{1,2})$`,
+  "i"
+);
+
+function buildValidIsoDate(
+  year: number,
+  monthIndex: number,
+  day: number
+): string | null {
+  if (monthIndex < 0 || monthIndex > 11 || day < 1 || day > 31) return null;
+  if (year < 1000 || year > 9999) return null;
+  const d = new Date(year, monthIndex, day);
+  if (
+    d.getFullYear() !== year ||
+    d.getMonth() !== monthIndex ||
+    d.getDate() !== day
+  ) {
+    return null;
+  }
+  return `${year}-${pad2(monthIndex + 1)}-${pad2(day)}`;
+}
+
+function normalizeYearToken(token: string): number {
+  const n = Number(token);
+  if (token.length === 2) {
+    return n >= 70 ? 1900 + n : 2000 + n;
+  }
+  return n;
+}
+
 function parseFlexibleDate(
-  raw: string
-): { iso: string; kind: "date" | "datetime" } | null {
+  raw: string,
+  defaultYear = new Date().getFullYear()
+): { iso: string; kind: "date" | "datetime"; yearInferred?: boolean } | null {
   const s = raw.trim();
   if (!s) return null;
 
   // ISO date: YYYY-MM-DD
-  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
-    return { iso: s, kind: "date" };
+  const isoDate = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (isoDate) {
+    const iso = buildValidIsoDate(
+      Number(isoDate[1]),
+      Number(isoDate[2]) - 1,
+      Number(isoDate[3])
+    );
+    return iso ? { iso, kind: "date" } : null;
   }
 
   // ISO datetime: YYYY-MM-DDTHH:mm... or YYYY-MM-DD HH:mm...
-  if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(s)) {
-    return { iso: s.replace(" ", "T").slice(0, 16), kind: "datetime" };
+  const isoDt = s.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
+  if (isoDt) {
+    const datePart = buildValidIsoDate(
+      Number(isoDt[1]),
+      Number(isoDt[2]) - 1,
+      Number(isoDt[3])
+    );
+    const h = Number(isoDt[4]);
+    const m = Number(isoDt[5]);
+    if (datePart && h <= 23 && m <= 59) {
+      return { iso: `${datePart}T${isoDt[4]}:${isoDt[5]}`, kind: "datetime" };
+    }
+    return null;
   }
 
-  // Slash dates: M/D/YYYY or D/M/YYYY
+  // Slash/dot/dash numeric dates: M/D/YYYY or D/M/YYYY
   const slash = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);
   if (slash) {
     const a = Number(slash[1]);
@@ -244,24 +335,58 @@ function parseFlexibleDate(
       day = a;
       month = b;
     }
-    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-      return { iso: `${y}-${pad2(month)}-${pad2(day)}`, kind: "date" };
-    }
+    const iso = buildValidIsoDate(y, month - 1, day);
+    if (iso) return { iso, kind: "date" };
   }
 
-  // Named month dates: "Dec 12, 2026" or "12 Dec 2026" or "December 12 2026"
-  const monthNames =
-    "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
-  const namedA = new RegExp(`^${monthNames}\\s+\\d{1,2},?\\s+\\d{4}$`, "i");
-  const namedB = new RegExp(`^\\d{1,2}\\s+${monthNames},?\\s+\\d{4}$`, "i");
-  if (namedA.test(s) || namedB.test(s)) {
-    const d = new Date(s);
-    if (!Number.isNaN(d.getTime())) {
-      return {
-        iso: `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`,
-        kind: "date",
-      };
-    }
+  // Named month with year: "12 Dec 2026", "23-Jul-2026", "23-Jul-26", "Dec 12, 2026", "Jul-23-26"
+  const dayFirstYear = s.match(NAMED_DAY_FIRST_YEAR);
+  if (dayFirstYear) {
+    const monthIndex = MONTH_INDEX[dayFirstYear[2].toLowerCase()];
+    const iso =
+      monthIndex !== undefined
+        ? buildValidIsoDate(
+            normalizeYearToken(dayFirstYear[3]),
+            monthIndex,
+            Number(dayFirstYear[1])
+          )
+        : null;
+    return iso ? { iso, kind: "date" } : null;
+  }
+
+  const monthFirstYear = s.match(NAMED_MONTH_FIRST_YEAR);
+  if (monthFirstYear) {
+    const monthIndex = MONTH_INDEX[monthFirstYear[1].toLowerCase()];
+    const iso =
+      monthIndex !== undefined
+        ? buildValidIsoDate(
+            normalizeYearToken(monthFirstYear[3]),
+            monthIndex,
+            Number(monthFirstYear[2])
+          )
+        : null;
+    return iso ? { iso, kind: "date" } : null;
+  }
+
+  // Year-less named month: "23-Jul", "2-Sep", "23 Jul", "Jul 23", "Jul-23"
+  const dayFirstNoYear = s.match(NAMED_DAY_FIRST_NO_YEAR);
+  if (dayFirstNoYear) {
+    const monthIndex = MONTH_INDEX[dayFirstNoYear[2].toLowerCase()];
+    const iso =
+      monthIndex !== undefined
+        ? buildValidIsoDate(defaultYear, monthIndex, Number(dayFirstNoYear[1]))
+        : null;
+    return iso ? { iso, kind: "date", yearInferred: true } : null;
+  }
+
+  const monthFirstNoYear = s.match(NAMED_MONTH_FIRST_NO_YEAR);
+  if (monthFirstNoYear) {
+    const monthIndex = MONTH_INDEX[monthFirstNoYear[1].toLowerCase()];
+    const iso =
+      monthIndex !== undefined
+        ? buildValidIsoDate(defaultYear, monthIndex, Number(monthFirstNoYear[2]))
+        : null;
+    return iso ? { iso, kind: "date", yearInferred: true } : null;
   }
 
   return null;
@@ -624,6 +749,8 @@ export interface ImportValidationSummary {
   totalInvalidRows: number;
   invalidRowIndices: Set<number>;
   byColumn: ImportValidationColumnSummary[];
+  yearInferredCount: number;
+  yearInferredColumns: string[];
 }
 
 const VALID_BOOL_WORDS = new Set(["true", "false", "yes", "no", "0", "1"]);
@@ -631,8 +758,9 @@ const VALID_BOOL_WORDS = new Set(["true", "false", "yes", "no", "0", "1"]);
 export function validateAndCoerceCell(
   raw: unknown,
   type: FieldType,
-  options?: FieldOptions
-): { value: RecordData[string]; invalid: boolean } {
+  options?: FieldOptions,
+  defaultYear = new Date().getFullYear()
+): { value: RecordData[string]; invalid: boolean; yearInferred?: boolean } {
   if (type === "formula") return { value: "", invalid: false };
   if (raw === null || raw === undefined) {
     return {
@@ -663,15 +791,27 @@ export function validateAndCoerceCell(
     case "date": {
       const serial = tryParseExcelSerial(raw);
       if (serial) return { value: serial.iso.slice(0, 10), invalid: false };
-      const parsed = parseFlexibleDate(str);
-      if (parsed) return { value: parsed.iso.slice(0, 10), invalid: false };
+      const parsed = parseFlexibleDate(str, defaultYear);
+      if (parsed) {
+        return {
+          value: parsed.iso.slice(0, 10),
+          invalid: false,
+          yearInferred: parsed.yearInferred,
+        };
+      }
       return { value: "", invalid: true };
     }
     case "datetime": {
       const serial = tryParseExcelSerial(raw);
       if (serial) return { value: serial.iso, invalid: false };
-      const parsed = parseFlexibleDate(str);
-      if (parsed) return { value: parsed.iso, invalid: false };
+      const parsed = parseFlexibleDate(str, defaultYear);
+      if (parsed) {
+        return {
+          value: parsed.iso,
+          invalid: false,
+          yearInferred: parsed.yearInferred,
+        };
+      }
       return { value: "", invalid: true };
     }
     case "email":
@@ -735,9 +875,10 @@ export function validateAndCoerceCell(
 export function coerceCellValue(
   raw: unknown,
   type: FieldType,
-  options?: FieldOptions
+  options?: FieldOptions,
+  defaultYear = new Date().getFullYear()
 ): RecordData[string] {
-  return validateAndCoerceCell(raw, type, options).value;
+  return validateAndCoerceCell(raw, type, options, defaultYear).value;
 }
 
 export function summarizeImportValidation(
@@ -747,20 +888,28 @@ export function summarizeImportValidation(
     label: string;
     type: FieldType;
     options?: FieldOptions;
-  }[]
+  }[],
+  defaultYear = new Date().getFullYear()
 ): ImportValidationSummary {
   const invalidRowIndices = new Set<number>();
   const byColumn: ImportValidationColumnSummary[] = [];
+  let yearInferredCount = 0;
+  const yearInferredColumns: string[] = [];
 
   for (const m of mappings) {
     if (m.type === "formula" || m.type === "text" || m.type === "long_text" || m.type === "phone" || m.type === "multi_select") {
       continue;
     }
     let count = 0;
+    let colYearInferred = 0;
     const samples: string[] = [];
     for (let r = 0; r < rows.length; r++) {
       const raw = rows[r]?.[m.colIndex];
-      const res = validateAndCoerceCell(raw, m.type, m.options);
+      const res = validateAndCoerceCell(raw, m.type, m.options, defaultYear);
+      if (res.yearInferred) {
+        colYearInferred++;
+        yearInferredCount++;
+      }
       if (res.invalid) {
         count++;
         invalidRowIndices.add(r);
@@ -769,6 +918,9 @@ export function summarizeImportValidation(
           samples.push(s.length > 32 ? `${s.slice(0, 32)}…` : s);
         }
       }
+    }
+    if (colYearInferred > 0) {
+      yearInferredColumns.push(m.label);
     }
     if (count > 0) {
       byColumn.push({ label: m.label, type: m.type, count, samples });
@@ -779,5 +931,7 @@ export function summarizeImportValidation(
     totalInvalidRows: invalidRowIndices.size,
     invalidRowIndices,
     byColumn,
+    yearInferredCount,
+    yearInferredColumns,
   };
 }

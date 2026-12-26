@@ -44,6 +44,7 @@ import { Select } from "@/components/ui/select";
 import { Tooltip } from "@/components/ui/tooltip";
 import {
   AlertTriangle,
+  Calendar,
   FileSpreadsheet,
   Loader2,
   Plus,
@@ -103,6 +104,9 @@ export function ImportBoardModal({
   const [targetFields, setTargetFields] = useState<Field[]>([]);
   const [checkRulesOnAppend, setCheckRulesOnAppend] = useState(true);
   const [invalidCellMode, setInvalidCellMode] = useState<"clear" | "skip">("clear");
+  const [assumedYear, setAssumedYear] = useState<number>(() =>
+    new Date().getFullYear()
+  );
   const [newChoiceDrafts, setNewChoiceDrafts] = useState<Record<number, string>>({});
   const [isDragging, setIsDragging] = useState(false);
 
@@ -152,6 +156,7 @@ export function ImportBoardModal({
     setImportProgress(null);
     setTargetMode("new");
     setInvalidCellMode("clear");
+    setAssumedYear(new Date().getFullYear());
     setNewChoiceDrafts({});
     setIsDragging(false);
   }
@@ -514,7 +519,8 @@ export function ImportBoardModal({
             data[target.key] = coerceCellValue(
               row[col.index],
               target.type,
-              parseFieldOptions(target.options)
+              parseFieldOptions(target.options),
+              effectiveAssumedYear
             );
           }
           recordsToInsert.push(data);
@@ -651,7 +657,8 @@ export function ImportBoardModal({
           data[field.key] = coerceCellValue(
             row[col.index],
             field.type,
-            parseFieldOptions(field.options)
+            parseFieldOptions(field.options),
+            effectiveAssumedYear
           );
         }
         recordsToInsert.push(data);
@@ -731,12 +738,19 @@ export function ImportBoardModal({
       ? findRoundTripWarnings(parsed.matchedMeta, columns)
       : { missingColumns: [], affectedRules: [] };
 
+  const effectiveAssumedYear =
+    Number.isInteger(assumedYear) && assumedYear >= 1000 && assumedYear <= 9999
+      ? assumedYear
+      : new Date().getFullYear();
+
   const importValidation = useMemo(() => {
     if (!parsed || parsed.kind !== "spreadsheet") {
       return {
         totalInvalidRows: 0,
         invalidRowIndices: new Set<number>(),
         byColumn: [],
+        yearInferredCount: 0,
+        yearInferredColumns: [],
       };
     }
     if (targetMode === "existing") {
@@ -755,7 +769,11 @@ export function ImportBoardModal({
             },
           ];
         });
-      return summarizeImportValidation(parsed.rawRows, mappings);
+      return summarizeImportValidation(
+        parsed.rawRows,
+        mappings,
+        effectiveAssumedYear
+      );
     }
     const mappings = columns
       .filter((c) => c.include && c.fieldName.trim())
@@ -765,8 +783,12 @@ export function ImportBoardModal({
         type: c.fieldType,
         options: c.options,
       }));
-    return summarizeImportValidation(parsed.rawRows, mappings);
-  }, [parsed, targetMode, targetFields, columns]);
+    return summarizeImportValidation(
+      parsed.rawRows,
+      mappings,
+      effectiveAssumedYear
+    );
+  }, [parsed, targetMode, targetFields, columns, effectiveAssumedYear]);
 
   return (
     <Modal
@@ -1088,6 +1110,48 @@ export function ImportBoardModal({
                   </div>
                 )}
               </div>
+
+              {importValidation.yearInferredCount > 0 && (
+                <div className="rounded-xl border border-primary/30 bg-primary/5 p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                    <Calendar className="size-4 text-primary shrink-0 mt-0.5" />
+                    <div className="space-y-0.5 min-w-0">
+                      <p className="font-medium text-foreground">
+                        {importValidation.yearInferredCount.toLocaleString()}{" "}
+                        {importValidation.yearInferredCount === 1
+                          ? "date is"
+                          : "dates are"}{" "}
+                        missing a year
+                      </p>
+                      <p className="text-muted-foreground truncate">
+                        In {importValidation.yearInferredColumns.join(", ")} (e.g.
+                        &ldquo;23-Jul&rdquo;, &ldquo;2-Sep&rdquo;). Confirm the
+                        year to assign.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Label
+                      htmlFor="import-assumed-year"
+                      className="text-xs text-muted-foreground"
+                    >
+                      Assumed year
+                    </Label>
+                    <Input
+                      id="import-assumed-year"
+                      type="number"
+                      min={1000}
+                      max={9999}
+                      value={String(assumedYear)}
+                      onChange={(e) => {
+                        const n = Number(e.target.value);
+                        if (Number.isFinite(n)) setAssumedYear(Math.trunc(n));
+                      }}
+                      className="h-8 w-24 text-xs"
+                    />
+                  </div>
+                </div>
+              )}
 
               {importValidation.byColumn.length > 0 && (
                 <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 space-y-2 text-xs text-amber-800 dark:text-amber-300">
