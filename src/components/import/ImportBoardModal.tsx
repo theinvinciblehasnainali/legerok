@@ -76,6 +76,18 @@ interface ImportBoardModalProps {
   onImported: (boardId: string) => Promise<void>;
 }
 
+interface SheetImportDraft {
+  boardName: string;
+  headerRowIndex: number;
+  columns: DetectedColumn[];
+  externalMeta: ExcelExternalMetadata | null;
+  importExternalCfRules: boolean;
+  restoreMetaRules: boolean;
+  scanSkippedForSize: boolean;
+  invalidCellMode: "clear" | "skip";
+  assumedYear: number;
+}
+
 export function ImportBoardModal({
   open,
   onClose,
@@ -97,6 +109,7 @@ export function ImportBoardModal({
     total: number;
   } | null>(null);
   const scanSeqRef = useRef(0);
+  const sheetDraftsRef = useRef<Map<string, SheetImportDraft>>(new Map());
 
   const [targetMode, setTargetMode] = useState<"new" | "existing">("new");
   const [existingBoards, setExistingBoards] = useState<Board[]>([]);
@@ -107,6 +120,9 @@ export function ImportBoardModal({
   const [assumedYear, setAssumedYear] = useState<number>(() =>
     new Date().getFullYear()
   );
+  const [batchSelected, setBatchSelected] = useState<Record<string, boolean>>({});
+  const [batchNames, setBatchNames] = useState<Record<string, string>>({});
+  const [batchStatusLabel, setBatchStatusLabel] = useState<string | null>(null);
   const [newChoiceDrafts, setNewChoiceDrafts] = useState<Record<number, string>>({});
   const [isDragging, setIsDragging] = useState(false);
 
@@ -143,6 +159,7 @@ export function ImportBoardModal({
 
   function reset() {
     scanSeqRef.current++;
+    sheetDraftsRef.current.clear();
     setFileName("");
     setSelectedFile(null);
     setParsed(null);
@@ -157,6 +174,9 @@ export function ImportBoardModal({
     setTargetMode("new");
     setInvalidCellMode("clear");
     setAssumedYear(new Date().getFullYear());
+    setBatchSelected({});
+    setBatchNames({});
+    setBatchStatusLabel(null);
     setNewChoiceDrafts({});
     setIsDragging(false);
   }
@@ -287,6 +307,7 @@ export function ImportBoardModal({
     }
     try {
       scanSeqRef.current++;
+      sheetDraftsRef.current.clear();
       const result = await parseSpreadsheetFile(file);
       setFileName(file.name);
       setSelectedFile(file);
@@ -349,25 +370,58 @@ export function ImportBoardModal({
     await loadSelectedFile(files[0]);
   }
 
+  function saveCurrentSheetDraft() {
+    if (!parsed || parsed.kind !== "spreadsheet" || !parsed.selectedSheet) return;
+    sheetDraftsRef.current.set(parsed.selectedSheet, {
+      boardName,
+      headerRowIndex: parsed.headerRowIndex,
+      columns,
+      externalMeta,
+      importExternalCfRules,
+      restoreMetaRules,
+      scanSkippedForSize,
+      invalidCellMode,
+      assumedYear,
+    });
+  }
+
   function handleSheetChange(nextSheet: string) {
-    if (!parsed?.workbook) return;
+    if (!parsed?.workbook || nextSheet === parsed.selectedSheet) return;
     try {
       scanSeqRef.current++;
+      saveCurrentSheetDraft();
+
+      const saved = sheetDraftsRef.current.get(nextSheet);
       const next = parseWorkbookSheet(
         parsed.workbook,
         fileName,
         nextSheet,
         parsed.metaBundles,
-        0
+        saved?.headerRowIndex ?? 0
       );
       const nextWithBuf = { ...next, rawBuffer: parsed.rawBuffer };
       setParsed(nextWithBuf);
-      setBoardName(next.suggestedBoardName);
+      setScanningExternal(false);
+
+      if (saved) {
+        setBoardName(batchNames[nextSheet] ?? saved.boardName);
+        setColumns(saved.columns);
+        setExternalMeta(saved.externalMeta);
+        setImportExternalCfRules(saved.importExternalCfRules);
+        setRestoreMetaRules(saved.restoreMetaRules);
+        setScanSkippedForSize(saved.scanSkippedForSize);
+        setInvalidCellMode(saved.invalidCellMode);
+        setAssumedYear(saved.assumedYear);
+        return;
+      }
+
+      const nextBoardName = batchNames[nextSheet] ?? next.suggestedBoardName;
+      setBoardName(nextBoardName);
       setExternalMeta(null);
       setImportExternalCfRules(false);
-      setScanningExternal(false);
       setColumns(next.columns);
       setRestoreMetaRules(Boolean(next.matchedMeta));
+      setInvalidCellMode("clear");
 
       if (!next.matchedMeta && fileName.toLowerCase().endsWith(".xlsx")) {
         if (next.rawRows.length > AUTO_SCAN_ROW_LIMIT) {
@@ -481,10 +535,309 @@ export function ImportBoardModal({
     }
   }
 
+  const effectiveAssumedYear =
+    Number.isInteger(assumedYear) && assumedYear >= 1000 && assumedYear <= 9999
+      ? assumedYear
+      : new Date().getFullYear();
+
+  const batchSheetPreviews = useMemo(() => {
+    if (!parsed || parsed.kind !== "spreadsheet" || !parsed.workbook || parsed.sheetNames.length < 2) {
+      return [];
+    }
+    return parsed.sheetNames.map((sheetName) => {
+      try {
+        const sheetParsed = parseWorkbookSheet(
+          parsed.workbook!,
+          fileName,
+          sheetName,
+          parsed.metaBundles,
+          0
+        );
+        const mappings = sheetParsed.columns
+          .filter((c) => c.include && c.fieldName.trim())
+          .map((c) => ({
+            colIndex: c.index,
+            label: c.fieldName.trim(),
+            type: c.fieldType,
+            options: c.options,
+          }));
+        const validation = summarizeImportValidation(
+          sheetParsed.rawRows,
+          mappings,
+          effectiveAssumedYear
+        );
+        return {
+          sheetName,
+          parsed: sheetParsed,
+          validation,
+          error: null as string | null,
+        };
+      } catch (err) {
+        return {
+          sheetName,
+          parsed: null as ParsedSpreadsheet | null,
+          validation: null,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    });
+  }, [parsed, fileName, effectiveAssumedYear]);
+
+  useEffect(() => {
+    if (batchSheetPreviews.length === 0) return;
+    setBatchSelected((prev) => {
+      const next: Record<string, boolean> = {};
+      for (const item of batchSheetPreviews) {
+        next[item.sheetName] =
+          item.sheetName in prev ? prev[item.sheetName] : Boolean(item.parsed);
+      }
+      return next;
+    });
+    setBatchNames((prev) => {
+      const next: Record<string, string> = {};
+      for (const item of batchSheetPreviews) {
+        next[item.sheetName] =
+          item.sheetName in prev
+            ? prev[item.sheetName]
+            : item.parsed?.suggestedBoardName ?? item.sheetName;
+      }
+      return next;
+    });
+  }, [batchSheetPreviews]);
+
+  const selectedBatchSheets = useMemo(
+    () =>
+      batchSheetPreviews.filter(
+        (item) => item.parsed && batchSelected[item.sheetName]
+      ),
+    [batchSheetPreviews, batchSelected]
+  );
+
+  async function handleBatchImport() {
+    if (!parsed?.workbook || selectedBatchSheets.length === 0) return;
+    saveCurrentSheetDraft();
+    setImporting(true);
+    try {
+      let lastBoardId = "";
+      let totalBoards = 0;
+      let totalFields = 0;
+      let totalRecords = 0;
+      let totalRules = 0;
+      let skippedLargeScans = 0;
+
+      for (let s = 0; s < selectedBatchSheets.length; s++) {
+        const item = selectedBatchSheets[s];
+        const draft = sheetDraftsRef.current.get(item.sheetName);
+        const sheetParsed =
+          draft && draft.headerRowIndex !== 0
+            ? parseWorkbookSheet(
+                parsed.workbook,
+                fileName,
+                item.sheetName,
+                parsed.metaBundles,
+                draft.headerRowIndex
+              )
+            : item.parsed!;
+        const desiredName =
+          (batchNames[item.sheetName] ?? draft?.boardName ?? "").trim() ||
+          sheetParsed.suggestedBoardName ||
+          item.sheetName;
+
+        setBatchStatusLabel(
+          `Importing sheet ${s + 1} of ${selectedBatchSheets.length}: "${desiredName}"...`
+        );
+
+        let cols = draft ? draft.columns : sheetParsed.columns;
+        let extMeta: ExcelExternalMetadata | null = draft?.externalMeta ?? null;
+        if (
+          !extMeta &&
+          !sheetParsed.matchedMeta &&
+          fileName.toLowerCase().endsWith(".xlsx")
+        ) {
+          if (sheetParsed.rawRows.length > AUTO_SCAN_ROW_LIMIT) {
+            skippedLargeScans++;
+          } else {
+            try {
+              extMeta = await extractExcelExternalMetadata(
+                parsed.rawBuffer ?? selectedFile!,
+                sheetParsed.selectedSheet,
+                fileName,
+                parsed.workbook
+              );
+              cols = applyExternalDropdowns(cols, extMeta, sheetParsed.rawRows);
+            } catch (err) {
+              console.warn(
+                `Could not scan Excel metadata for sheet "${sheetParsed.selectedSheet}":`,
+                err
+              );
+            }
+          }
+        }
+
+        const sheetInvalidMode = draft?.invalidCellMode ?? invalidCellMode;
+        const sheetAssumedYear = draft
+          ? Number.isInteger(draft.assumedYear) &&
+            draft.assumedYear >= 1000 &&
+            draft.assumedYear <= 9999
+            ? draft.assumedYear
+            : effectiveAssumedYear
+          : effectiveAssumedYear;
+        const sheetRestoreMetaRules = draft?.restoreMetaRules ?? restoreMetaRules;
+        const sheetImportCfRules = draft?.importExternalCfRules ?? true;
+
+        const included = cols.filter((c) => c.include && c.fieldName.trim());
+        if (included.length === 0) continue;
+
+        const board = await createBoard(
+          desiredName,
+          sheetParsed.matchedMeta?.board.description ?? undefined
+        );
+        lastBoardId = board.id;
+        totalBoards++;
+
+        const createdFields: { col: DetectedColumn; field: Field }[] = [];
+        for (const col of included) {
+          let options = col.options ? { ...col.options } : null;
+          if (
+            col.fieldType === "single_select" ||
+            col.fieldType === "multi_select"
+          ) {
+            if (!options?.choices || options.choices.length === 0) {
+              const unique = Array.from(
+                new Set(
+                  sheetParsed.rawRows
+                    .map((r) => String(r[col.index] ?? "").trim())
+                    .filter(Boolean)
+                )
+              ).slice(0, 50);
+              options = { ...options, choices: unique };
+            }
+          } else if (options && "choices" in options) {
+            const { choices: _removedChoices, ...restOptions } = options;
+            options = Object.keys(restOptions).length > 0 ? restOptions : null;
+          }
+
+          const field = await createField(board.id, {
+            name: col.fieldName.trim(),
+            key: col.preservedKey,
+            type: col.fieldType,
+            options,
+            required: col.required,
+          });
+          createdFields.push({ col, field });
+        }
+        totalFields += createdFields.length;
+
+        const validation = summarizeImportValidation(
+          sheetParsed.rawRows,
+          createdFields.map(({ col, field }) => ({
+            colIndex: col.index,
+            label: field.name,
+            type: field.type,
+            options: parseFieldOptions(field.options),
+          })),
+          sheetAssumedYear
+        );
+        const skipIndices =
+          sheetInvalidMode === "skip"
+            ? validation.invalidRowIndices
+            : new Set<number>();
+
+        const recordsToInsert: RecordData[] = [];
+        for (let r = 0; r < sheetParsed.rawRows.length; r++) {
+          if (skipIndices.has(r)) continue;
+          const row = sheetParsed.rawRows[r];
+          const data: RecordData = {};
+          for (const { col, field } of createdFields) {
+            if (field.type === "formula" || col.options?.formula) continue;
+            data[field.key] = coerceCellValue(
+              row[col.index],
+              field.type,
+              parseFieldOptions(field.options),
+              sheetAssumedYear
+            );
+          }
+          recordsToInsert.push(data);
+        }
+
+        if (recordsToInsert.length > 0) {
+          await bulkCreateRecords(board.id, recordsToInsert);
+          totalRecords += recordsToInsert.length;
+        }
+
+        if (sheetParsed.matchedMeta && sheetRestoreMetaRules) {
+          for (const rule of sheetParsed.matchedMeta.rules) {
+            await restoreBoardRule(board.id, rule);
+            totalRules++;
+          }
+          if (sheetParsed.matchedMeta.viewState) {
+            await saveBoardViewState(board.id, sheetParsed.matchedMeta.viewState);
+          }
+        } else if (extMeta && sheetImportCfRules && extMeta.cfRules.length > 0) {
+          const fieldByColIndex = new Map(
+            createdFields.map(({ col, field }) => [
+              col.excelColIndex ?? col.index,
+              field,
+            ])
+          );
+          for (const draft of extMeta.cfRules) {
+            const targetField = fieldByColIndex.get(draft.colIndex);
+            if (!targetField) continue;
+            const mappedConditions = draft.config.when.conditions.map((c) => ({
+              ...c,
+              field: targetField.key,
+            }));
+            await createFormatRule(board.id, {
+              name: draft.name,
+              enabled: true,
+              config: {
+                ...draft.config,
+                targetField:
+                  draft.config.scope === "cell" ? targetField.key : null,
+                when: { ...draft.config.when, conditions: mappedConditions },
+              },
+            });
+            totalRules++;
+          }
+        }
+      }
+
+      if (totalBoards === 0) {
+        notify.warning("Nothing imported", "No valid sheets were selected.");
+        return;
+      }
+
+      const rulesPart = totalRules > 0 ? `, and ${totalRules} rules` : "";
+      const scanPart =
+        skippedLargeScans > 0
+          ? ` Skipped formatting scan on ${skippedLargeScans} large ${skippedLargeScans === 1 ? "sheet" : "sheets"}.`
+          : "";
+      notify.success(
+        "Batch import complete",
+        `Created ${totalBoards} ${totalBoards === 1 ? "board" : "boards"}, ${totalFields} fields, ${totalRecords.toLocaleString()} records${rulesPart}.${scanPart}`
+      );
+      reset();
+      await onImported(lastBoardId);
+    } catch (err) {
+      notify.error(
+        "Batch import failed",
+        err instanceof Error ? err.message : String(err)
+      );
+    } finally {
+      setBatchStatusLabel(null);
+      setImporting(false);
+    }
+  }
+
   async function handleImport() {
     if (!parsed) return;
     if (parsed.kind === "json") {
       await handleJsonRestore();
+      return;
+    }
+
+    if (targetMode === "new" && parsed.sheetNames.length > 1) {
+      await handleBatchImport();
       return;
     }
 
@@ -737,11 +1090,6 @@ export function ImportBoardModal({
     parsed?.kind === "spreadsheet" && targetMode === "new"
       ? findRoundTripWarnings(parsed.matchedMeta, columns)
       : { missingColumns: [], affectedRules: [] };
-
-  const effectiveAssumedYear =
-    Number.isInteger(assumedYear) && assumedYear >= 1000 && assumedYear <= 9999
-      ? assumedYear
-      : new Date().getFullYear();
 
   const importValidation = useMemo(() => {
     if (!parsed || parsed.kind !== "spreadsheet") {
@@ -1030,6 +1378,99 @@ export function ImportBoardModal({
                 </div>
               )}
 
+              {targetMode === "new" && parsed.sheetNames.length > 1 && (
+                <div className="rounded-xl border border-border bg-muted/20 p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-medium text-foreground">
+                      Worksheets to import ({selectedBatchSheets.length} of{" "}
+                      {batchSheetPreviews.filter((s) => s.parsed).length} selected)
+                    </span>
+                    <div className="flex items-center gap-3">
+                      <span className="text-muted-foreground hidden sm:inline">
+                        Click a sheet name to preview &amp; edit
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const valid = batchSheetPreviews.filter((s) => s.parsed);
+                          const allChecked = valid.every(
+                            (s) => batchSelected[s.sheetName]
+                          );
+                          setBatchSelected((prev) => {
+                            const next = { ...prev };
+                            for (const s of valid) {
+                              next[s.sheetName] = !allChecked;
+                            }
+                            return next;
+                          });
+                        }}
+                        className="text-primary hover:underline font-medium"
+                      >
+                        {batchSheetPreviews
+                          .filter((s) => s.parsed)
+                          .every((s) => batchSelected[s.sheetName])
+                          ? "Select none"
+                          : "Select all"}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {batchSheetPreviews.map((item) => {
+                      const disabled = !item.parsed;
+                      const checked = !disabled && Boolean(batchSelected[item.sheetName]);
+                      const isActive = parsed.selectedSheet === item.sheetName;
+                      const customName = (batchNames[item.sheetName] ?? "").trim();
+                      const showCustom =
+                        customName && customName !== item.sheetName;
+                      const tip = disabled
+                        ? `Skipped: ${item.error ?? "Empty sheet"}`
+                        : `${item.parsed!.rawRows.length.toLocaleString()} rows · ${item.parsed!.columns.length} cols${
+                            item.validation && item.validation.totalInvalidRows > 0
+                              ? ` · ${item.validation.totalInvalidRows} invalid`
+                              : ""
+                          }`;
+                      return (
+                        <Tooltip key={item.sheetName} content={tip} side="top">
+                          <div
+                            className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
+                              disabled
+                                ? "border-border bg-muted/30 text-muted-foreground opacity-60"
+                                : isActive
+                                  ? "border-primary bg-primary/10 text-foreground"
+                                  : "border-border bg-background text-foreground hover:bg-muted/40"
+                            }`}
+                          >
+                            <Checkbox
+                              checked={checked}
+                              disabled={disabled}
+                              onChange={(e) =>
+                                setBatchSelected((prev) => ({
+                                  ...prev,
+                                  [item.sheetName]: e.target.checked,
+                                }))
+                              }
+                            />
+                            <button
+                              type="button"
+                              disabled={disabled}
+                              onClick={() => handleSheetChange(item.sheetName)}
+                              className="inline-flex items-center gap-1 max-w-[200px] truncate font-medium"
+                            >
+                              <span className="truncate">{item.sheetName}</span>
+                              {showCustom && (
+                                <span className="text-muted-foreground font-normal truncate">
+                                  · {customName}
+                                </span>
+                              )}
+                            </button>
+                          </div>
+                        </Tooltip>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {existingBoards.length > 0 && (
                   <div className="space-y-1.5">
@@ -1038,14 +1479,23 @@ export function ImportBoardModal({
                       value={targetMode}
                       onValueChange={(v) => setTargetMode(v as "new" | "existing")}
                       options={[
-                        { value: "new", label: "Create a new board" },
-                        { value: "existing", label: "Add rows to existing board" },
+                        {
+                          value: "new",
+                          label:
+                            parsed.sheetNames.length > 1
+                              ? "Create new board(s)"
+                              : "Create a new board",
+                        },
+                        {
+                          value: "existing",
+                          label: "Add rows to existing board",
+                        },
                       ]}
                     />
                   </div>
                 )}
 
-                {parsed.sheetNames.length > 1 && (
+                {targetMode === "existing" && parsed.sheetNames.length > 1 && (
                   <div className="space-y-1.5">
                     <Label>Worksheet</Label>
                     <Select
@@ -1078,11 +1528,24 @@ export function ImportBoardModal({
 
                 {targetMode === "new" ? (
                   <div className="space-y-1.5 sm:col-span-2">
-                    <Label htmlFor="import-board-name">New Board Name</Label>
+                    <Label htmlFor="import-board-name">
+                      {parsed.sheetNames.length > 1
+                        ? `Board Name for "${parsed.selectedSheet}"`
+                        : "New Board Name"}
+                    </Label>
                     <Input
                       id="import-board-name"
                       value={boardName}
-                      onChange={(e) => setBoardName(e.target.value)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setBoardName(val);
+                        if (parsed.selectedSheet) {
+                          setBatchNames((prev) => ({
+                            ...prev,
+                            [parsed.selectedSheet]: val,
+                          }));
+                        }
+                      }}
                     />
                   </div>
                 ) : (
@@ -1432,18 +1895,29 @@ export function ImportBoardModal({
                 importing ||
                 (parsed.kind === "spreadsheet" &&
                   targetMode === "new" &&
-                  !boardName.trim())
+                  parsed.sheetNames.length <= 1 &&
+                  !boardName.trim()) ||
+                (parsed.kind === "spreadsheet" &&
+                  targetMode === "new" &&
+                  parsed.sheetNames.length > 1 &&
+                  selectedBatchSheets.length === 0)
               }
             >
               {importing
-                ? importProgress
-                  ? `Importing ${importProgress.done.toLocaleString()} / ${importProgress.total.toLocaleString()}...`
-                  : "Importing..."
+                ? batchStatusLabel
+                  ? batchStatusLabel
+                  : importProgress
+                    ? `Importing ${importProgress.done.toLocaleString()} / ${importProgress.total.toLocaleString()}...`
+                    : "Importing..."
                 : parsed.kind === "json"
                   ? "Restore Backup"
                   : targetMode === "existing"
                     ? `Import ${parsed.rawRows.length} Rows`
-                    : `Create Board & Import ${parsed.rawRows.length} Rows`}
+                    : parsed.sheetNames.length > 1
+                      ? selectedBatchSheets.length === 1
+                        ? `Create "${(batchNames[selectedBatchSheets[0].sheetName] ?? selectedBatchSheets[0].parsed?.suggestedBoardName ?? selectedBatchSheets[0].sheetName).trim()}" (${selectedBatchSheets[0].parsed?.rawRows.length.toLocaleString() ?? 0} rows)`
+                        : `Import ${selectedBatchSheets.length} Sheets as Boards`
+                      : `Create Board & Import ${parsed.rawRows.length} Rows`}
             </Button>
           )}
         </CardFooter>
