@@ -80,16 +80,8 @@ Use **short-lived topic branches** for multi-file or risky tracks, then build/QA
 ---
 
 ## P2 — Core Data Integrity, Import & UX Hygiene
-- [ ] **Email format validation on import & writes:** Warn/flag/skip malformed addresses (`"dead end"`, `"(risky)"`, trailing dots) on import and validation rules.
-- [ ] **Import date & type detection edge cases:** Investigate why imported columns on `mastersheet board` and the 2k board retained Excel serial numbers (`46216`), `"nil"` in date fields, or `options.choices` lists on date columns.
-- [ ] **Import `single_select` missing unused choices (`src/lib/excelMetaReader.ts`, `src/lib/spreadsheet.ts`):**
-  - `excelMetaReader.ts` currently misses: `<x14:dataValidations>` inside `<extLst>` (modern cross-sheet dropdowns), named ranges (`=StatusOptions` via `xl/workbook.xml` `<definedNames>`), leading `=` on inline/range formulas (`="Opt1,Opt2"`), and keeps only the first `<dataValidation>` per column (line 413).
-  - `detectColumnType()` only samples the first 50 rows (`dataRows.slice(0, 50)`), and sheets with `> AUTO_SCAN_ROW_LIMIT` (2,000 rows) skip auto-scan unless triggered manually.
-  - Target layered strategy: **Defined** (`dataValidations` + `x14:dataValidations` + `<definedNames>` + cross-sheet refs) → **Inferred** (CF rules referencing choice values) → **Observed** (all unique row values), editable in the Import Modal preview before saving.
-- [ ] **Multi-sheet batch import:** Currently `ImportBoardModal` imports **one selected sheet at a time** (with a sheet selector dropdown); consider adding optional *"Import all sheets as separate boards"* later.
-- [ ] **Orphaned/drifted record key audit & remap:** `outreachboard` has `first_contact_date` on 5/6 rows vs. schema key `contact_date` on 1 row. Consider a lightweight audit/remap helper in Settings (`General & Data`) or Import.
-- [ ] **Bulk duplicate detection & cleanup tool:** Live boards contain duplicated copies across 3 boards (20× identical rows on 2k board, duplicate `Company23` with conflicting statuses on `outreachboard`). Consider a safe dedupe utility.
-  - *(Future v2 merge enhancements)* Build on v1's "Fill empty fields" toggle by adding a **full per-field conflict picker merge** (side-by-side matrix for choosing values across conflicting duplicate rows, e.g., `Status: Pending` vs. `Nurture`).
+- [ ] **Relay/write email format validation:** Import-time email validation is done (`93fbfdf`); enforce the same strict format check on validation rules and Relay send/queue (see P0 #1).
+- [ ] **Bulk duplicate cleanup — v2 per-field conflict picker merge:** v1 (active-only, keeper strategies, conflict badge, optional fill-blanks toggle) shipped in `3fe6138`. *(Future)* Add side-by-side matrix for choosing values across conflicting duplicate rows (e.g., `Status: Pending` vs. `Nurture`).
 - [ ] **Board `position` defaults:** All boards showed `position: 0`; assign contiguous positions on create/reorder if ordering matters.
 - [ ] **Optional field `description` / help text:** Requires SQLite schema migration (`ALTER TABLE fields ADD COLUMN description TEXT`, ask user first per `GUARDRAILS.md`). High leverage for AI-authored long-text fields like `portfolio_fit_note`.
 - [ ] ***(Post-v1)* Linked boards / relational fields (`relation`):** Keep fixed core tables (`boards`, `fields`, `records`, `board_rules`) rather than dynamic per-board SQL DDL, and add a `relation` field type backed by a single `record_links` join table (`FOREIGN KEY ... ON DELETE CASCADE`) for `Companies` ↔ `Contacts` ↔ `Outreach` links and lookups. Requires SQLite migration (ask user first per `GUARDRAILS.md`).
@@ -139,4 +131,9 @@ Use **short-lived topic branches** for multi-file or risky tracks, then build/QA
 - ✅ `query_records` returns `matched_fields` and formula-enriched values — shipped in `72c6d58`.
 - ✅ Formulas store immutable `{field_key}` canonically on save and display `{Field Name}` in editor — shipped in `6938ecc`.
 - ✅ Large-board (2k+) search/scroll performance (row cache, 150 ms debounce, table virtualization) — shipped in `6938ecc`.
+- ✅ Import date serials (numeric & stringified), year-less/named-month dates with assumed-year control, calendar rollover checks, and strict per-field validation — shipped in `c49f449`, `a4da132`.
+- ✅ Layered Excel dropdown extraction (`dataValidations`, `x14:dataValidations`, `<definedNames>`, CF rules, observed values) with provenance chips & XML namespace fix — shipped in `3b521c2`, `25095e7`.
+- ✅ Bulk duplicate detection & cleanup modal v1 (active-only, conflict badge, keeper strategies, fill-blanks toggle, chunked SQLite deletes/archives) — shipped in `3fe6138`.
+- ✅ Orphaned/drifted record key audit, remap, restore, and `deleteField()` key cleanup — shipped in `95a5046`.
+- ✅ Multi-sheet batch import with unified **Worksheets to import** bar & settings-only per-sheet draft cache — shipped in `93fbfdf`.
 - ✅ False positives that **already exist in UI/DB** (not exposed to AI tools yet): Reminders, Calendar view, validation/duplicate/automation/form-logic/lifecycle rules, multi-step Relay sequences, and per-mailbox `daily_limit`.
